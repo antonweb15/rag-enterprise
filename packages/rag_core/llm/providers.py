@@ -2,7 +2,7 @@
 
 Provides implementations of :class:`BaseLLM`:
 - :class:`GroqLLM` - Groq Cloud API (default model `openai/gpt-oss-120b`, env `GROQ_MODEL`);
-- :class:`GeminiLLM` - Google Gemini Free API (default model `gemini-3.5-flash`, env `GEMINI_MODEL`);
+- :class:`GeminiLLM` - Google Gemini Free API (default `gemini-3.5-flash`, env `GEMINI_MODEL`);
 - :class:`OllamaLLM` - Local Ollama server (canonical model `qwen2.5:7b-instruct`);
 - :class:`MockLLM` - deterministic in-memory provider for unit tests.
 """
