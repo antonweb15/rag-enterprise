@@ -87,8 +87,12 @@ class BaseLicenseServer(ABC):
 
 class BaseTenantResolver(ABC):
     @abstractmethod
-    async def resolve_tenant(self, identifier: str) -> TenantContext:
-        """Resolves the tenant context by API key, slug or widget domain."""
+    async def resolve_tenant(self, identifier: str) -> TenantContext | None:
+        """Resolves the tenant context by API key, slug or widget domain.
+
+        Returns ``None`` for an unknown identifier (fail-closed routing: the public contour then
+        serves no tenant / 404). Implementations MUST NOT fall back to a default tenant.
+        """
 
     @abstractmethod
     async def enforce_quota(

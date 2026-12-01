@@ -1,0 +1,50 @@
+# SaaS-cloud reverse proxy (Caddy 2) - DEPLOYMENT_CLOUD_PLAN.md §4,
+# deepseek-criticism.md "final checklist" item 1 (tenant routing + on-demand TLS, no wildcard).
+#
+# Routing model (per-tenant subdomains of {$CADDY_DOMAIN}, default confessa.odinapi.by):
+#   {tenant}.<domain>        -> widget-api:8002  (public anonymous widget/chat contour)
+#   {tenant}-admin.<domain>  -> admin-api:8001   (that tenant's own admin SPA + /api/v1/admin/*)
+# The subdomain travels to the app as the HTTP Host header; widget_app.normalize_slug() turns
+# "acme.confessa.odinapi.by" / "acme-admin.confessa.odinapi.by" into the tenant slug "acme", so
+# NO per-tenant Caddy edit is needed when a tenant is provisioned (the DB resolver does the lookup).
+#
+# TLS: on-demand issuance (no wildcard cert / no DNS plugin needed). Caddy mints a certificate for
+# a host only after the `ask` endpoint returns 200, i.e. only for hosts that map to a known active
+# tenant - this prevents ACME abuse from arbitrary hosts pointed at the VPS.
+
+{
+	# Ask the app whether a certificate may be issued for the requested host (fail-closed).
+	on_demand_tls {
+		ask http://widget-api:8002/api/v1/widget/tls-authorize
+	}
+}
+
+# --- Tenant admin contour: {tenant}-admin.<domain> -> admin-api -----------------------------
+# Matched FIRST (more specific) so "-admin" hosts never fall through to the widget block.
+*-admin.{$CADDY_DOMAIN:confessa.odinapi.by} {
+	tls {
+		on_demand
+	}
+	encode gzip zstd
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+	}
+	reverse_proxy admin-api:8001
+}
+
+# --- Tenant widget contour: {tenant}.<domain> -> widget-api --------------------------------
+*.{$CADDY_DOMAIN:confessa.odinapi.by} {
+	tls {
+		on_demand
+	}
+	encode gzip zstd
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+	}
+	# Basic rate limiting is enforced inside the app (channels/rate_limit.py); Caddy terminates
+	# TLS and forwards the original Host so the app can resolve the tenant from the subdomain.
+	reverse_proxy widget-api:8002
+}

@@ -1,0 +1,113 @@
+# SaaS-cloud production stack (vendor-operated) - DEPLOYMENT_CLOUD_PLAN.md §4,
+# deepseek-criticism.md "final checklist" items 1/5/11/12.
+#
+# Differences from the local docker-compose.yml (which is a dev replica):
+#   - NO local postgres-pgvector: in the cloud the database is managed Supabase (POSTGRES_DSN /
+#     POSTGRES_APP_DSN in .env). Removing it fixes the "copy-paste from local compose" note (#6).
+#   - Image built from Dockerfile.cloud (readable core + ML extras), so ingestion-worker can
+#     parse/embed/rerank. One image, several commands.
+#   - ingestion-worker (Taskiq) and telegram-bot are part of the prod schema (#5).
+#   - widget-api / admin-api are NOT published to the host (Docker-internal network only, no
+#     `ports:`); the sole public entrypoint is Caddy (on-demand TLS), so nothing is reachable
+#     from the internet in bypass of the reverse proxy (#12).
+#   - Migrations/pg_dump run on exactly ONE leader (the `migrate` one-shot), never on every
+#     widget/admin replica, to avoid concurrent alembic runs when scaling (#11).
+#   - The vendor contour (backoffice/license/signing) is NOT in this file: per the plan it runs on
+#     a separate vendor host and is reached only via SSH tunnel (risk-separation note #15).
+#
+# Bring up:
+#   cp .env.example .env   # fill POSTGRES_DSN/POSTGRES_APP_DSN/JWT_SECRET/S3_*/LANGFUSE_*/CADDY_DOMAIN
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+x-cloud-image: &cloud-image
+  build:
+    context: .
+    dockerfile: Dockerfile.cloud
+  image: rag-core-cloud:local
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  # One-shot leader: takes a pre-upgrade pg_dump and applies additive-only migrations, then exits.
+  # Every long-running service `depends_on` it with `condition: service_completed_successfully`,
+  # so exactly ONE alembic run happens per deploy regardless of how many replicas are scaled.
+  migrate:
+    <<: *cloud-image
+    restart: "no"
+    command: ["true"]        # entrypoint runs migrations (RUN_MIGRATIONS=1) then execs this no-op
+    environment:
+      RUN_MIGRATIONS: "1"
+      BACKUP_DIR: /app/backups
+    volumes:
+      - backups:/app/backups
+
+  # Public anonymous contour. Not published to the host (Docker-internal network only) - reachable
+  # from the internet solely via Caddy. Horizontally scalable:
+  # `docker compose -f docker-compose.prod.yml up -d --scale widget-api=N`
+  # (migrations already applied by the `migrate` leader, so replicas never run alembic).
+  widget-api:
+    <<: *cloud-image
+    command: uvicorn services.api.widget_app:app --host 0.0.0.0 --port 8002
+    expose:
+      - "8002"
+    volumes:
+      - hfcache:/app/.cache/huggingface
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Private operator contour (Admin SPA + /api/v1/admin/*). Reached via Caddy on
+  # {tenant}-admin.<domain> behind auth/TOTP, or via SSH tunnel. Never published on 0.0.0.0.
+  admin-api:
+    <<: *cloud-image
+    command: uvicorn services.api.admin_app:app --host 0.0.0.0 --port 8001
+    expose:
+      - "8001"
+    volumes:
+      - backups:/app/backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Durable Taskiq+Postgres(Supabase) worker: parse/chunk/embed/index uploaded documents.
+  # Needs the ML extras (present in Dockerfile.cloud). bge-m3 (~2 GB) is cached on a volume.
+  ingestion-worker:
+    <<: *cloud-image
+    command: taskiq worker services.ingestion_worker.app:broker
+    volumes:
+      - hfcache:/app/.cache/huggingface
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Optional Telegram channel. Disable by removing this service if the cloud offering is web-only.
+  telegram-bot:
+    <<: *cloud-image
+    command: python -m services.api.channels.telegram_bot
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Sole public entrypoint. On-demand TLS mints a certificate per tenant subdomain on first
+  # request (no wildcard cert needed); the ask endpoint gates which hosts are allowed.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-confessa.odinapi.by}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - widget-api
+      - admin-api
+
+volumes:
+  backups:
+  hfcache:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1.7
+# ---------------------------------------------------------------------------
+# SaaS-cloud image (vendor-operated runtime) - DEPLOYMENT_CLOUD_PLAN.md §3/§4,
+# deepseek-criticism.md "final checklist" items 4-5.
+#
+# Why a separate Dockerfile from the Box `Dockerfile`:
+#   - The Box image compiles the core into .so and ships WITHOUT the heavy `ingestion`/`retrieval`
+#     extras (protected, minimal, runs on the client's hardware). It CANNOT ingest documents.
+#   - The cloud image runs on OUR infrastructure, so IP-protection (cythonize) and per-client
+#     watermarking are unnecessary here. Instead it MUST install the ML stack
+#     (`.[ingestion,retrieval,channels]`: Docling, FlagEmbedding/bge-m3, FlashRank, boto3,
+#     taskiq-pg, aiogram) so the `ingestion-worker` can parse/embed/rerank and the public
+#     widget/admin contours can serve tenants.
+#
+# One image, several commands (admin-api / widget-api / ingestion-worker / telegram-bot) selected
+# by the compose service `command:` (see docker-compose.prod.yml).
+# ---------------------------------------------------------------------------
+
+# Base image pinned to an immutable digest (supply-chain reproducibility; bump deliberately).
+FROM python:3.11.9-slim-bookworm@sha256:7a3ed1226224bcc1fe5443262363d42f48cf832a540c1836ba8ccbeaadf8637c AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    APP_HOME=/app \
+    HF_HOME=/app/.cache/huggingface
+
+LABEL org.opencontainers.image.title="rag-core-cloud" \
+      org.opencontainers.image.description="SaaS-cloud runtime (readable core + ML stack)" \
+      org.opencontainers.image.source="https://github.com/your-org/rag-core"
+
+# Run as an unprivileged user (never root).
+RUN groupadd --system rag && useradd --system --gid rag --home-dir ${APP_HOME} rag
+
+# System deps:
+#   - postgresql-client: the pre-upgrade pg_dump backup hook (entrypoint, RUN_MIGRATIONS=1);
+#   - build-essential: some ML wheels (FlagEmbedding/torch deps) may need a compiler at install.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR ${APP_HOME}
+
+# Install the core package WITH the ML extras (the whole point of the cloud image).
+# Readable source is fine here (vendor-operated); no cythonize/watermark stage.
+COPY pyproject.toml README.md ./
+COPY packages ./packages
+RUN python -m pip install --upgrade pip \
+    && pip install ".[ingestion,retrieval,channels]"
+
+# Open transport layer, migrations, entrypoint and the pre-built admin SPA.
+COPY services ./services
+COPY alembic.ini ./alembic.ini
+COPY packages/rag_core/db/migrations ./migrations
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY apps/admin/dist ./apps/admin/dist
+
+# Model/cache + backup dirs writable by the non-root user (bge-m3 downloads ~2 GB on first start;
+# needs a persistent volume in compose so it is not re-downloaded on every restart).
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && mkdir -p /app/backups /app/.cache/huggingface \
+    && chown -R rag:rag /app/backups /app/.cache
+
+USER rag
+EXPOSE 8001 8002
+
+# Liveness: the public widget contour exposes /healthz (stdlib only, no curl).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=3).status==200 else 1)" || exit 1
+
+# The entrypoint applies additive-only migrations when RUN_MIGRATIONS=1 (leader instance only -
+# see docker-compose.prod.yml) and then execs the command. Default: the public widget contour.
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["uvicorn", "services.api.widget_app:app", "--host", "0.0.0.0", "--port", "8002"]

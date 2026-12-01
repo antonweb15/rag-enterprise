@@ -43,7 +43,9 @@ from rag_core.contracts.models import (
     WidgetBranding,
 )
 from rag_core.contracts.settings import Settings
+from rag_core.db.session import build_session_factory
 from rag_core.generation.pipeline import GenerationPipeline
+from rag_core.tenancy.resolver import SqlAlchemyTenantResolver, normalize_slug
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +78,15 @@ class WidgetAPIApp:
         self.sse_channel = RestSSEChannel()
 
     async def _resolve_tenant(self, slug: str) -> TenantContext | None:
-        """Resolves tenant from in-memory registry or BaseTenantResolver."""
-        if slug in self.tenants:
-            return self.tenants[slug]
+        """Resolves tenant from in-memory registry or BaseTenantResolver.
+
+        ``slug`` may be a bare slug (``acme``), a ``{slug}-admin`` label or a full host
+        (``acme.confessa.odinapi.by``); it is normalized to the canonical tenant slug before the
+        in-memory lookup so the public contour and the on-demand-TLS gate agree on routing.
+        """
+        normalized = normalize_slug(slug)
+        if normalized in self.tenants:
+            return self.tenants[normalized]
         if self.tenant_resolver is not None:
             try:
                 resolved = await self.tenant_resolver.resolve_tenant(slug)
@@ -138,7 +146,35 @@ class WidgetAPIApp:
             await self._handle_static_widget_js(send)
             return
 
+        if path == "/api/v1/widget/tls-authorize" and method == "GET":
+            await self._handle_tls_authorize(scope, send)
+            return
+
         await self._send_json(send, 404, {"error": "Not Found", "path": path})
+
+    async def _handle_tls_authorize(
+        self,
+        scope: dict[str, Any],
+        send: Callable[[dict[str, Any]], Any],
+    ) -> None:
+        """Caddy on-demand-TLS gate: GET /api/v1/widget/tls-authorize?domain=<host>.
+
+        Caddy issues a per-subdomain certificate ONLY when this endpoint returns 200, so a
+        certificate is minted exclusively for hosts that map to a known, active tenant. This
+        prevents on-demand-TLS abuse (an attacker pointing an arbitrary host at the VPS to force
+        unbounded ACME issuance) and wires the public subdomain to a tenant ``slug`` via the same
+        resolver used for session handshakes. Fail-closed: unknown/inactive -> 404.
+        """
+        qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
+        domain = (qs.get("domain") or [""])[0]
+        if not domain:
+            await self._send_json(send, 400, {"error": "Missing 'domain' query parameter"})
+            return
+        tenant = await self._resolve_tenant(domain)
+        if not tenant or not tenant.is_active:
+            await self._send_json(send, 404, {"error": f"No active tenant for host '{domain}'"})
+            return
+        await self._send_json(send, 200, {"status": "ok", "slug": tenant.slug})
 
     async def _handle_session(
         self,
@@ -514,4 +550,16 @@ class WidgetAPIApp:
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
 
-app = WidgetAPIApp()
+def _build_tenant_resolver(settings: Settings) -> SqlAlchemyTenantResolver:
+    """Builds the DB-backed tenant resolver for the production composition root.
+
+    Wired with the privileged connection (``settings.postgres_dsn`` - the admin/service_role
+    role with BYPASSRLS), NOT the ``app_user`` pool: the ``tenants`` RLS policy only allows
+    ``SELECT WHERE id = app.current_tenant_id``, so a slug lookup cannot run under ``app_user``
+    before any tenant context exists (see ``rag_core.tenancy.resolver``). The SQLAlchemy engine
+    is lazy, so importing this module never opens a connection.
+    """
+    return SqlAlchemyTenantResolver(build_session_factory(settings.postgres_dsn))
+
+
+app = WidgetAPIApp(tenant_resolver=_build_tenant_resolver(Settings()))
