@@ -112,5 +112,5 @@ langfuse_cache/
 # Below is only the vendor's internal review draft.
 deepseek-criticism.md
 
-# Внутренний план деплоя облака (не публиковать)
+# Vendor internal cloud deployment plan (do not publish)
 DEPLOYMENT_CLOUD_PLAN.md
