@@ -834,3 +834,58 @@ Migrations on foreign infrastructure (`on_premise_box`) are **the most common ca
    ⛔ Destructive operations are forbidden: `DROP TABLE`, `DROP COLUMN`, a narrowing `ALTER TYPE`, `NOT NULL` without a default value, renames. Removing deprecated fields is done via a separate "expand → migrate → contract" cycle **at least one major release later**.
 5. **Idempotency**: all DDL is written with `IF NOT EXISTS` / `CREATE OR REPLACE`, so a re-run on a partially applied schema is safe.
 6. **CI check**: an `alembic upgrade head` + `alembic downgrade -1` test on `testcontainers-postgres`, as well as a linter blocking destructive keywords in new revisions.
+
+---
+
+## 6. Object storage key convention (documents / exports / assets)
+
+Source files (unlike vectors, which live in Postgres `pgvector`) are kept in an
+S3-compatible object store (Cloudflare R2 in the cloud; `local` for tests). This section is the
+**single source of truth** for how object keys are laid out. Implementation:
+`packages/rag_core/ingestion/object_storage.py` (`_tenant_prefix`, `_object_key`, `_safe_relative`).
+
+### 6.1. Canonical key template
+
+```
+{tenant_id}/{category}/{...path}
+```
+
+- `{tenant_id}` is prepended **by the code** (`_tenant_prefix` = `f"{tenant_id}/"`); callers MUST NOT
+  put it into `key` themselves, otherwise the prefix would be doubled.
+- `{category}` is the fixed top-level segment inside `key` (see the table below).
+- A **single bucket** (`S3_DEFAULT_BUCKET`, e.g. `confessa-docs`) is shared by all tenants; isolation
+  is enforced by the mandatory `{tenant_id}/` prefix on every `put/get/delete/list` plus
+  `_safe_relative` (strips `..` / absolute paths — no cross-prefix escape). A bucket-per-tenant layout
+  is a future option (would require `S3ObjectStorage` to resolve the bucket per tenant), NOT used now.
+
+### 6.2. Fixed top-level categories
+
+| Category (`{category}/`) | Stores | Written by | Status |
+|---|---|---|---|
+| `documents/` | ingested source files: `documents/{content_hash}/{file_name}` (dedup by content hash) | `AdminService.upload_document` | in use ✅ |
+| `uploads/` | raw/temporary uploads before processing (intake stage, if used) | ingestion | reserved |
+| `exports/` | tenant data exports / backups / reports | backup/export | reserved |
+| `assets/` | widget white-label branding (logo, icons) | admin | reserved |
+
+### 6.3. Naming rules (strict)
+
+1. Lowercase ASCII only; segment separator is `/`; no spaces (replace with `-`).
+2. The category is **always the first segment** of `key` (`documents/...`, `exports/...`).
+3. Keep content-hash dedup for documents: `documents/{content_hash}/{file_name}`.
+4. **Do not create "folders" by hand in the R2/S3 UI** — object stores are flat; sub-prefixes
+   appear automatically on the first `put`. The UI "Create folder" button only makes an empty
+   placeholder object and adds no access control.
+5. Access scoping is done via API tokens + prefixes, never via UI folders.
+
+### 6.4. Listing / lookup
+
+`list(tenant_id, prefix="{category}/")` returns this tenant's keys with the `{tenant_id}/` prefix
+already stripped, so a caller sees only its own objects:
+
+```python
+await storage.list(tenant_id, prefix="documents/")   # only this tenant's documents
+await storage.list(tenant_id, prefix="exports/")      # only this tenant's exports
+```
+
+New categories materialize on first use; no code change is required to start using a reserved
+category as long as `put` calls follow the `{category}/...` template above.

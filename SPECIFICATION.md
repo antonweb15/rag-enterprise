@@ -45,7 +45,7 @@ The specification serves as the basis for creating the Markdown specification co
   - **Reranker**: `FlashRank` (a local lightweight cross-encoder) or `bge-reranker-small`.
 - **LLM providers and generation parameters**:
   - Locally: **Ollama** (`qwen2.5:7b-instruct`, `llama3.2`).
-  - Cloud Free-Tier: **Groq Cloud API** (`llama-3.3-70b-versatile`), **Google Gemini Free API**.
+  - Cloud Free-Tier: **Groq Cloud API** (`openai/gpt-oss-120b`), **Google Gemini Free API** (`gemini-3.5-flash`). Model IDs are configured per-install via `GROQ_MODEL` / `GEMINI_MODEL` / `OLLAMA_MODEL` (not hard-coded), so a provider can be re-pointed when it rotates its catalogue.
   - Default parameters: `temperature = 0.1` (determinism and factuality), `max_tokens = 1024`, JSON mode for judging/structured output. The values are configured per-install via `Settings`/`.env` (`generation_temperature`, `generation_max_tokens`), not hard-coded in method signatures; for factuality `temperature <= 0.3` is recommended.
 - **Ingestion & Queues**:
   - A native background queue: `taskiq` + Postgres (`taskiq-pg`) / `pgmq` (durable queues in Supabase without needing Redis at the start).

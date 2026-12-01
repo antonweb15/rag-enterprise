@@ -44,7 +44,7 @@ The system is built on a layered, loosely coupled architecture (Clean Architectu
 │                    5. Context Budgeting & LLM Generation                    │
 │   - Context Window Budgeting & Deduplication (Parent Chunks)                │
 │   - Anti-Prompt-Injection Sandbox Packing (<untrusted_doc_context>)         │
-│   - LLM Runner (Groq llama-3.3-70b / Ollama qwen2.5:7b) + Retry & Fallback  │
+│   - LLM Runner (Groq gpt-oss-120b / Ollama qwen2.5:7b, IDs via .env) + Fallback│
 │   - Token Streaming with Message Edit Throttling (0.5 - 1.0s) & Citations   │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │

@@ -1,8 +1,8 @@
 """LLM provider adapters (`core/architecture.md` §2 p.10, Stage F).
 
 Provides implementations of :class:`BaseLLM`:
-- :class:`GroqLLM` - Groq Cloud API (canonical model `llama-3.3-70b-versatile`);
-- :class:`GeminiLLM` - Google Gemini Free API (canonical model `gemini-1.5-flash`);
+- :class:`GroqLLM` - Groq Cloud API (default model `openai/gpt-oss-120b`, env `GROQ_MODEL`);
+- :class:`GeminiLLM` - Google Gemini Free API (default model `gemini-3.5-flash`, env `GEMINI_MODEL`);
 - :class:`OllamaLLM` - Local Ollama server (canonical model `qwen2.5:7b-instruct`);
 - :class:`MockLLM` - deterministic in-memory provider for unit tests.
 """
@@ -20,9 +20,11 @@ from rag_core.contracts.interfaces import BaseLLM
 from rag_core.contracts.settings import Settings
 from rag_core.llm.retry import LLMNonRetryableError, LLMTransientError
 
-# Canonical model identifiers (single source of truth for prompts/configs/tests)
-GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile"
-GEMINI_DEFAULT_MODEL = "gemini-1.5-flash"
+# Canonical model identifiers (fallback defaults only). The runtime source of truth is
+# `Settings.groq_model` / `gemini_model` / `ollama_model` (env: GROQ_MODEL / GEMINI_MODEL /
+# OLLAMA_MODEL), so a provider can be re-pointed to a new upstream model without code changes.
+GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash"
 OLLAMA_DEFAULT_MODEL = "qwen2.5:7b-instruct"
 
 
@@ -34,7 +36,10 @@ def _http_post_sync(
 ) -> dict[str, Any]:
     """Performs a synchronous JSON HTTP POST with urllib and classifies errors."""
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    # Some provider edges (Cloudflare in front of Groq) reject the default `Python-urllib/*`
+    # User-Agent with HTTP 403 (code 1010); send an explicit UA so the call is not bot-blocked.
+    req_headers = {"User-Agent": "enterprise-rag/1.0", **headers}
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
@@ -54,18 +59,18 @@ def _http_post_sync(
 
 
 class GroqLLM(BaseLLM):
-    """Groq Cloud API provider (`llama-3.3-70b-versatile`)."""
+    """Groq Cloud API provider (default `openai/gpt-oss-120b`, overridable via `GROQ_MODEL`)."""
 
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = GROQ_DEFAULT_MODEL,
+        model: str | None = None,
         settings: Settings | None = None,
         timeout: float = 30.0,
     ) -> None:
         self._settings = settings or Settings()
         self._api_key = api_key or self._settings.groq_api_key
-        self._model = model
+        self._model = model or self._settings.groq_model or GROQ_DEFAULT_MODEL
         self._timeout = timeout
         self._endpoint = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -135,18 +140,18 @@ class GroqLLM(BaseLLM):
 
 
 class GeminiLLM(BaseLLM):
-    """Google Gemini API provider (e.g. `gemini-1.5-flash`)."""
+    """Google Gemini API provider (default `gemini-3.5-flash`, overridable via `GEMINI_MODEL`)."""
 
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = GEMINI_DEFAULT_MODEL,
+        model: str | None = None,
         settings: Settings | None = None,
         timeout: float = 30.0,
     ) -> None:
         self._settings = settings or Settings()
         self._api_key = api_key or self._settings.gemini_api_key
-        self._model = model
+        self._model = model or self._settings.gemini_model or GEMINI_DEFAULT_MODEL
         self._timeout = timeout
 
     @property
@@ -219,13 +224,13 @@ class OllamaLLM(BaseLLM):
     def __init__(
         self,
         base_url: str | None = None,
-        model: str = OLLAMA_DEFAULT_MODEL,
+        model: str | None = None,
         settings: Settings | None = None,
         timeout: float = 60.0,
     ) -> None:
         self._settings = settings or Settings()
         self._base_url = (base_url or self._settings.ollama_base_url).rstrip("/")
-        self._model = model
+        self._model = model or self._settings.ollama_model or OLLAMA_DEFAULT_MODEL
         self._timeout = timeout
 
     @property

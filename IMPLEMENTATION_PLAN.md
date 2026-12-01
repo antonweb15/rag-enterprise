@@ -179,9 +179,10 @@
 **Реализация (`core/soul.md`, `core/architecture.md` §2 п.4–5,10):**
 - Intent Router (`rag_search`/`chit_chat`/`meta_command`), Query Condensation (K=5),
   Session Memory Manager.
-- LLM Runner (Groq `llama-3.3-70b-versatile` → fallback Gemini Free → Ollama `qwen2.5:7b-instruct`)
-  с tenacity retry. **Канонические ID моделей** (единые для `Settings`/конфигов/промптов):
-  `llama-3.3-70b-versatile` (Groq), `qwen2.5:7b-instruct` (Ollama).
+- LLM Runner (Groq `openai/gpt-oss-120b` → fallback Gemini Free `gemini-3.5-flash` → Ollama `qwen2.5:7b-instruct`)
+  с tenacity retry. **ID моделей задаются через `Settings`/`.env`** (`GROQ_MODEL` / `GEMINI_MODEL` /
+  `OLLAMA_MODEL`), не хардкодом — провайдер можно перенацелить при ротации каталога без правки кода.
+  Дефолты: `openai/gpt-oss-120b` (Groq), `gemini-3.5-flash` (Gemini), `qwen2.5:7b-instruct` (Ollama).
 - Anti-Prompt-Injection упаковка в `<untrusted_doc_context>`, цитаты `[1]`, token budgeting,
   dedup parent-секций, `temperature`/`max_tokens` из `Settings`.
 - Завести порт `BaseTraceSink` (no-op реализация) уже здесь, чтобы llm/retrieval сразу писали
@@ -435,9 +436,9 @@
 ### 3.4. LLM-провайдеры (ключи API) — нужно для Этапа F
 
 1. **Groq** (основной, free-tier): <https://console.groq.com> → **API Keys** → Create →
-   `GROQ_API_KEY`. Модель `llama-3.3-70b-versatile`.
+   `GROQ_API_KEY`. Модель задаётся в `GROQ_MODEL` (дефолт `openai/gpt-oss-120b`).
 2. **Google Gemini** (fallback, free): <https://aistudio.google.com/app/apikey> →
-   `GEMINI_API_KEY`.
+   `GEMINI_API_KEY`. Модель задаётся в `GEMINI_MODEL` (дефолт `gemini-3.5-flash`; `gemini-1.5-flash` снят → 404).
 3. **Ollama** (локальный fallback / Box): установите <https://ollama.com>, выполните
    `ollama pull qwen2.5:7b-instruct`; укажите `OLLAMA_BASE_URL` (напр. `http://localhost:11434`).
 
@@ -516,6 +517,7 @@
 | `GROQ_API_KEY` | основной LLM | §3.4 | оба |
 | `GEMINI_API_KEY` | fallback LLM | §3.4 | оба |
 | `OLLAMA_BASE_URL` | локальный LLM | §3.4 | box |
+| `GROQ_MODEL` / `GEMINI_MODEL` / `OLLAMA_MODEL` | ID моделей провайдеров (без правки кода при ротации каталога); дефолты `openai/gpt-oss-120b` / `gemini-3.5-flash` / `qwen2.5:7b-instruct` | §3.4 | оба |
 | `TELEGRAM_BOT_TOKEN` | Telegram-канал | §3.5 | опц. |
 | `LICENSE_SIGNING_KEY` | приватный Ed25519 (только сервер/HSM) | §3.6 | вендор |
 | `VENDOR_KEY` | секрет водяных знаков (HMAC build_stamp, Этап M); **отдельный** от `LICENSE_SIGNING_KEY` | §3.7 | вендор/CI |

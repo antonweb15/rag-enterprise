@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     gemini_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434"
+    # Model identifiers per provider (overridable via env; providers can be re-pointed to a new
+    # upstream model name without a code change when a provider deprecates/rotates its catalogue).
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-3.5-flash"
+    ollama_model: str = "qwen2.5:7b-instruct"
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
     embedding_batch_size: int = 32
     # The ACTIVE embedding version stamped on every newly-ingested chunk. Bumping it is the atomic

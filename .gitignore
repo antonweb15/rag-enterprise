@@ -111,3 +111,6 @@ langfuse_cache/
 # (the overview blueprint and the product execution plan); they are NOT ignored.
 # Below is only the vendor's internal review draft.
 deepseek-criticism.md
+
+# Внутренний план деплоя облака (не публиковать)
+DEPLOYMENT_CLOUD_PLAN.md

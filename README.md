@@ -11,7 +11,7 @@
 - **Reranker & Confidence Gate**: noise filtering via FlashRank and automatic cut-off of irrelevant questions when $\max(score) < \tau$ ($\tau=0.35$).
 - **Multi-turn Memory & Condensation**: a fully contextual dialog in Telegram, rephrasing dependent questions into standalone search queries.
 - **Zero Hallucination & Security**: context isolation in `<untrusted_doc_context>` tags, protection against Indirect Prompt Injection and precise source footnotes `[1]`, `[2]`.
-- **100% Free / Local Stack Ready**: `FastEmbed` BGE-M3 + Groq (`llama-3.3-70b-versatile`) / Gemini Free / Ollama (`qwen2.5:7b-instruct`) + Supabase Cloud.
+- **100% Free / Local Stack Ready**: `FastEmbed` BGE-M3 + Groq (`openai/gpt-oss-120b`) / Gemini Free (`gemini-3.5-flash`) / Ollama (`qwen2.5:7b-instruct`) + Supabase Cloud. Model IDs are configurable via `GROQ_MODEL` / `GEMINI_MODEL` / `OLLAMA_MODEL`.
 
 ---
 
@@ -22,7 +22,7 @@
 | **Interface** | Web widget (Shadow DOM, white-label, primary), Telegram Bot (`aiogram 3.x`), Admin SPA (`/api/v1/admin/*`), the extensible `BaseChannel` abstraction (`web`/`telegram`/`rest_sse`/`cli`) |
 | **Database** | PostgreSQL 15+ + `pgvector 0.7+` (Supabase or self-hosted), HNSW, RLS, `sparsevec` |
 | **Embeddings & Reranking** | `BAAI/bge-m3` (Dense 1024-dim + Sparse), `FlashRank` |
-| **LLM & Orchestration** | Groq Cloud (`llama-3.3-70b-versatile`), Google Gemini Free, Ollama (`qwen2.5:7b-instruct`) |
+| **LLM & Orchestration** | Groq Cloud (`openai/gpt-oss-120b`), Google Gemini Free (`gemini-3.5-flash`), Ollama (`qwen2.5:7b-instruct`); model IDs configurable via `GROQ_MODEL` / `GEMINI_MODEL` / `OLLAMA_MODEL` |
 | **Background tasks & ETL** | `taskiq` + Postgres queue (`taskiq-pg`), `Docling` parser |
 | **Observability & Eval** | Langfuse Tracing, RAGAS (validation on a golden dataset) |
 

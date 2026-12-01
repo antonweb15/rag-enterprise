@@ -593,6 +593,11 @@ class Settings(BaseSettings):
     groq_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
     ollama_base_url: str = "http://localhost:11434"
+    # Model IDs per provider (env: GROQ_MODEL / GEMINI_MODEL / OLLAMA_MODEL). Kept in config
+    # (not hard-coded) so a provider can be re-pointed when it deprecates/rotates its catalogue.
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-3.5-flash"
+    ollama_model: str = "qwen2.5:7b-instruct"
     embedding_model: str = "BAAI/bge-m3"
     embedding_batch_size: int = 32
 

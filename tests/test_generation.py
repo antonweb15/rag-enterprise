@@ -221,8 +221,8 @@ async def _noop_sleep() -> None:
 
 def test_canonical_model_ids() -> None:
     """Verifies that canonical model names are single-sourced and match specifications."""
-    assert GROQ_DEFAULT_MODEL == "llama-3.3-70b-versatile"
-    assert GEMINI_DEFAULT_MODEL == "gemini-1.5-flash"
+    assert GROQ_DEFAULT_MODEL == "openai/gpt-oss-120b"
+    assert GEMINI_DEFAULT_MODEL == "gemini-3.5-flash"
     assert OLLAMA_DEFAULT_MODEL == "qwen2.5:7b-instruct"
 
     groq = GroqLLM(api_key="test-key")
