@@ -10,6 +10,7 @@ rejected, which is a defense-in-depth measure at the contract boundary (no silen
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid4
@@ -801,6 +802,14 @@ class VendorDashboard(CoreModel):
 
 
 # --- SaaS tenant lifecycle (Stage N; core/vendor_backoffice.md, IMPLEMENTATION_PLAN.md §N) ---
+# A tenant slug is a single DNS label (RFC 1035): lowercase letters/digits/hyphens, no leading or
+# trailing hyphen, 1-63 chars.
+_SLUG_PATTERN = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+# Service labels that must never be handed out as a tenant slug: they collide with apex helpers
+# (`www`), reserved future routes (`api`, `app`) or the admin contour (`admin`).
+_RESERVED_SLUGS = frozenset({"www", "api", "app", "admin"})
+
+
 class TenantProvisionRequest(CoreModel):
     """Atomic provisioning of a new SaaS tenant for an existing customer.
 
@@ -822,6 +831,28 @@ class TenantProvisionRequest(CoreModel):
     storage_type: str = "s3"
     s3_bucket: str | None = None
     allowed_origins: list[str] = Field(default_factory=list)
+
+    @field_validator("slug")
+    @classmethod
+    def _validate_slug(cls, value: str) -> str:
+        """Validates the tenant slug used as a DNS subdomain label and routing key.
+
+        The slug becomes ``{slug}.<domain>`` (widget) and ``{slug}-admin.<domain>`` (admin), so it
+        must be a single lowercase DNS label. The reserved ``-admin`` suffix is forbidden (it would
+        collide with the admin contour and be silently truncated by ``normalize_slug``), and a small
+        set of reserved service labels (apex helpers / future routes) cannot be taken by a tenant.
+        """
+        candidate = value.strip().lower()
+        if not _SLUG_PATTERN.fullmatch(candidate):
+            raise ValueError(
+                "slug must be a single DNS label: lowercase a-z, 0-9 and hyphens, "
+                "1-63 chars, not starting/ending with a hyphen"
+            )
+        if candidate.endswith("-admin"):
+            raise ValueError("slug must not end with the reserved '-admin' suffix")
+        if candidate in _RESERVED_SLUGS:
+            raise ValueError(f"slug '{candidate}' is reserved and cannot be used for a tenant")
+        return candidate
 
     @field_validator("admin_email")
     @classmethod

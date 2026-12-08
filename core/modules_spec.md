@@ -623,6 +623,7 @@ class Settings(BaseSettings):
     session_ttl_seconds: int = 3600
     session_cookie_secure: bool = True            # HttpOnly + Secure + SameSite=Lax, NOT localStorage
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    session_cookie_domain: Optional[str] = None   # None => host-only (Box); SaaS cloud: ".confessa.by" so the apex login session is valid on every {tenant}-admin subdomain
     csrf_enabled: bool = True
     totp_required_for_admin: bool = True
     admin_rate_limit_per_minute: int = 120        # the private policy (separate from the public widget)

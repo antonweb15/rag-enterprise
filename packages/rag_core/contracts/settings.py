@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     session_ttl_seconds: int = 3600
     session_cookie_secure: bool = True  # HttpOnly + Secure + SameSite=Lax, NOT localStorage
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    # Cookie Domain= attribute. Default None -> host-only cookie (Box / single host). In the SaaS
+    # cloud set `.confessa.by` so a session minted on the apex (login) is also valid on every
+    # tenant subdomain ({tenant}-admin.confessa.by); logout clears it with the same Domain=.
+    session_cookie_domain: str | None = None
     csrf_enabled: bool = True
     totp_required_for_admin: bool = True
     admin_rate_limit_per_minute: int = 120  # the private policy (separate from the public widget)

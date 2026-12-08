@@ -915,6 +915,10 @@ class AdminAPIApp:
             f"HttpOnly; "
             f"SameSite={self.settings.session_cookie_samesite.capitalize()}"
         )
+        if self.settings.session_cookie_domain:
+            # Domain-wide cookie (e.g. `.confessa.by`) so the apex login session is valid on every
+            # tenant subdomain; without it the cookie is host-only and the SaaS apex login breaks.
+            cookie_val += f"; Domain={self.settings.session_cookie_domain}"
         if self.settings.session_cookie_secure:
             cookie_val += "; Secure"
 
@@ -965,6 +969,11 @@ class AdminAPIApp:
             f"{self.settings.session_cookie_name}=; Path=/api/v1; Max-Age=0; HttpOnly; "
             f"SameSite={self.settings.session_cookie_samesite.capitalize()}"
         )
+        if self.settings.session_cookie_domain:
+            # Must mirror the login Domain= or the browser keeps the domain-wide cookie on logout.
+            cookie_val += f"; Domain={self.settings.session_cookie_domain}"
+        if self.settings.session_cookie_secure:
+            cookie_val += "; Secure"
         res_bytes = b'{"status":"ok","message":"Logged out"}'
         await send(
             {

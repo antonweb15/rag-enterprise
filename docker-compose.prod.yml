@@ -98,6 +98,7 @@ services:
       - "443:443"
     environment:
       CADDY_DOMAIN: ${CADDY_DOMAIN:-confessa.by}
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-admin@confessa.by}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

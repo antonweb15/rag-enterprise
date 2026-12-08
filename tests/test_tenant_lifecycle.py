@@ -214,6 +214,42 @@ def test_provision_duplicate_slug_rejected(service: BackofficeService) -> None:
         _provision(service, customer_id, "dupe")
 
 
+@pytest.mark.parametrize(
+    "bad_slug",
+    [
+        "super-admin",  # reserved -admin suffix -> would collide/be truncated by normalize_slug
+        "www",  # reserved service label (www -> apex redirect)
+        "api",  # reserved service label
+        "app",  # reserved service label
+        "admin",  # reserved service label
+        "-acme",  # leading hyphen
+        "acme-",  # trailing hyphen
+        "ac me",  # whitespace
+        "",  # empty
+    ],
+)
+def test_provision_request_rejects_invalid_slug(bad_slug: str) -> None:
+    with pytest.raises(ValueError):
+        TenantProvisionRequest(
+            customer_id=uuid4(),
+            slug=bad_slug,
+            name="X",
+            admin_email="admin@example.com",
+            admin_password="passwordpassword",
+        )
+
+
+def test_provision_request_accepts_valid_slug_and_normalizes() -> None:
+    req = TenantProvisionRequest(
+        customer_id=uuid4(),
+        slug="  Acme-EU ",
+        name="Acme EU",
+        admin_email="admin@example.com",
+        admin_password="passwordpassword",
+    )
+    assert req.slug == "acme-eu"  # trimmed + lowercased
+
+
 def test_provision_is_atomic_on_langfuse_failure(
     sm: sessionmaker[Session], signer: Ed25519TokenSigner
 ) -> None:

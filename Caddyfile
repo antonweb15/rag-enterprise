@@ -14,6 +14,8 @@
 # tenant - this prevents ACME abuse from arbitrary hosts pointed at the VPS.
 
 {
+	# ACME account email (LE expiry notices + better rate-limit treatment); override via env.
+	email {$CADDY_ACME_EMAIL:admin@confessa.by}
 	# Ask the app whether a certificate may be issued for the requested host (fail-closed).
 	on_demand_tls {
 		ask http://widget-api:8002/api/v1/widget/tls-authorize
@@ -36,32 +38,45 @@
 	reverse_proxy admin-api:8001
 }
 
-# --- Tenant admin contour: {tenant}-admin.<domain> -> admin-api -----------------------------
-# Matched FIRST (more specific) so "-admin" hosts never fall through to the widget block.
-*-admin.{$CADDY_DOMAIN:confessa.by} {
-	tls {
-		on_demand
-	}
-	encode gzip zstd
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-	}
-	reverse_proxy admin-api:8001
+# --- www -> apex redirect -------------------------------------------------------------------
+# www is NOT a tenant: redirect it to the apex so it never falls into the wildcard below and
+# gets resolved as a (non-existent) tenant "www".
+www.{$CADDY_DOMAIN:confessa.by} {
+	redir https://{$CADDY_DOMAIN:confessa.by}{uri} permanent
 }
 
-# --- Tenant widget contour: {tenant}.<domain> -> widget-api --------------------------------
+# --- Tenant subdomains: {tenant}. -> widget-api, {tenant}-admin. -> admin-api ---------------
+# ONE wildcard site block covers every per-tenant subdomain. In Caddy a wildcard label matches
+# exactly ONE whole label (RFC 1034): `*.confessa.by` matches `acme.confessa.by` AND
+# `acme-admin.confessa.by` (both are single labels). An "admin-suffixed" host wildcard is NOT a
+# wildcard (the glob would be inside a label) and would never match - so routing to the admin
+# contour is done here with a CEL host-suffix matcher instead, not a second site block.
 *.{$CADDY_DOMAIN:confessa.by} {
 	tls {
 		on_demand
 	}
 	encode gzip zstd
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
+	# {tenant}-admin.<domain> -> admin-api (the tenant's own admin SPA + /api/v1/admin/*).
+	# A CEL expression matcher is used instead of a host wildcard: a host wildcard only matches a
+	# WHOLE label, so an "admin-suffixed" wildcard inside a label would never match. Checking the
+	# host suffix selects every "{tenant}-admin.<domain>" correctly.
+	@admin expression {host}.endsWith('-admin.{$CADDY_DOMAIN:confessa.by}')
+	handle @admin {
+		header {
+			Strict-Transport-Security "max-age=31536000; includeSubDomains"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+		}
+		reverse_proxy admin-api:8001
 	}
+	# {tenant}.<domain> -> widget-api (public anonymous widget/chat contour).
 	# Basic rate limiting is enforced inside the app (channels/rate_limit.py); Caddy terminates
 	# TLS and forwards the original Host so the app can resolve the tenant from the subdomain.
-	reverse_proxy widget-api:8002
+	handle {
+		header {
+			Strict-Transport-Security "max-age=31536000; includeSubDomains"
+			X-Content-Type-Options "nosniff"
+		}
+		reverse_proxy widget-api:8002
+	}
 }
