@@ -334,6 +334,129 @@ async def test_fail_closed_auth_no_backdoors(
 
 
 # =============================================================================
+# 6b. Session cookie Domain= (SaaS apex login -> tenant subdomains)
+# =============================================================================
+@pytest.mark.asyncio
+async def test_session_cookie_domain_emitted_on_login_and_logout(
+    sqlite_db: tuple[sessionmaker[Session], LocalObjectStorage],
+) -> None:
+    sm, storage = sqlite_db
+    settings = Settings(
+        jwt_secret="a" * 32,
+        totp_required_for_admin=True,
+        session_cookie_domain=".confessa.by",
+    )
+    admin_service = AdminService(session_factory=sm, object_storage=storage, settings=settings)
+    app = AdminAPIApp(settings=settings, admin_service=admin_service, session_factory=sm)
+
+    admin_service.create_admin_user_sync(
+        email="operator@enterprise.rag",
+        password="ValidPassword123!",
+        role=AdminRole.OPERATOR,
+    )
+
+    messages: list[dict[str, Any]] = []
+
+    async def send_mock(msg: dict[str, Any]) -> None:
+        messages.append(msg)
+
+    async def receive_login() -> dict[str, Any]:
+        body = {"email": "operator@enterprise.rag", "password": "ValidPassword123!"}
+        return {
+            "type": "http.request",
+            "body": json.dumps(body).encode("utf-8"),
+            "more_body": False,
+        }
+
+    # Login: Set-Cookie must carry Domain= so the apex session is valid on tenant subdomains.
+    await app(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/admin/auth/login",
+            "headers": [],
+        },
+        receive_login,
+        send_mock,
+    )
+    start_msg = [m for m in messages if m["type"] == "http.response.start"][0]
+    assert start_msg["status"] == 200
+    login_cookie = next(h[1].decode("ascii") for h in start_msg["headers"] if h[0] == b"set-cookie")
+    assert "Domain=.confessa.by" in login_cookie
+
+    # Logout: Set-Cookie must mirror Domain= (with Max-Age=0) or the domain-wide cookie survives.
+    token = create_admin_session_jwt(
+        user_id=uuid4(),
+        email="operator@enterprise.rag",
+        role=AdminRole.OPERATOR,
+        tenant_id=None,
+        secret=app.jwt_secret,
+    )
+    messages.clear()
+    await app(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/admin/auth/logout",
+            "headers": [[b"cookie", f"{app.settings.session_cookie_name}={token}".encode("ascii")]],
+        },
+        receive_login,
+        send_mock,
+    )
+    start_msg = [m for m in messages if m["type"] == "http.response.start"][0]
+    assert start_msg["status"] == 200
+    logout_cookie = next(
+        h[1].decode("ascii") for h in start_msg["headers"] if h[0] == b"set-cookie"
+    )
+    assert "Domain=.confessa.by" in logout_cookie
+    assert "Max-Age=0" in logout_cookie
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_domain_omitted_by_default(
+    sqlite_db: tuple[sessionmaker[Session], LocalObjectStorage],
+) -> None:
+    sm, storage = sqlite_db
+    settings = Settings(jwt_secret="a" * 32, totp_required_for_admin=True)
+    admin_service = AdminService(session_factory=sm, object_storage=storage, settings=settings)
+    app = AdminAPIApp(settings=settings, admin_service=admin_service, session_factory=sm)
+
+    admin_service.create_admin_user_sync(
+        email="operator@enterprise.rag",
+        password="ValidPassword123!",
+        role=AdminRole.OPERATOR,
+    )
+
+    messages: list[dict[str, Any]] = []
+
+    async def send_mock(msg: dict[str, Any]) -> None:
+        messages.append(msg)
+
+    async def receive_login() -> dict[str, Any]:
+        body = {"email": "operator@enterprise.rag", "password": "ValidPassword123!"}
+        return {
+            "type": "http.request",
+            "body": json.dumps(body).encode("utf-8"),
+            "more_body": False,
+        }
+
+    await app(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/admin/auth/login",
+            "headers": [],
+        },
+        receive_login,
+        send_mock,
+    )
+    start_msg = [m for m in messages if m["type"] == "http.response.start"][0]
+    assert start_msg["status"] == 200
+    login_cookie = next(h[1].decode("ascii") for h in start_msg["headers"] if h[0] == b"set-cookie")
+    assert "Domain=" not in login_cookie
+
+
+# =============================================================================
 # 7. Document Reclassification Cascade & Audit Logging
 # =============================================================================
 @pytest.mark.asyncio

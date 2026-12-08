@@ -1,7 +1,7 @@
 """Static contract tests for the SaaS-cloud reverse proxy and compose config (no runtime needed).
 
-Guards the deployment-review findings for commit ``c24ca1c`` (deepseek-criticism.md "Ревизия
-коммита c24ca1c"):
+Guards the deployment-review findings for commit ``c24ca1c`` (the "c24ca1c
+modernization review" in deepseek-criticism.md):
 
 - the per-tenant admin contour must NOT rely on the invalid ``*-admin.<domain>`` wildcard (a
   literal host with ``*`` inside a label never matches in Caddy); routing is done with a host
