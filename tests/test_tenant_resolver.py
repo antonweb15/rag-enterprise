@@ -44,7 +44,7 @@ def _seed_tenant(
         storage_type="s3",
         s3_bucket="confessa-docs",
         s3_prefix=None,
-        allowed_origins=[f"https://{slug}.confessa.odinapi.by"],
+        allowed_origins=[f"https://{slug}.confessa.by"],
         config={},
     )
     with sm() as session, session.begin():
@@ -59,8 +59,8 @@ def _seed_tenant(
         ("ACME", "acme"),
         ("  acme. ", "acme"),
         ("acme-admin", "acme"),
-        ("acme.confessa.odinapi.by", "acme"),
-        ("acme-admin.confessa.odinapi.by", "acme"),
+        ("acme.confessa.by", "acme"),
+        ("acme-admin.confessa.by", "acme"),
         ("", ""),
     ],
 )
@@ -79,7 +79,7 @@ async def test_resolve_active_tenant(sm: sessionmaker[Session]) -> None:
     assert resolved.slug == "acme"
     assert resolved.is_active is True
     assert resolved.s3_bucket == "confessa-docs"
-    assert resolved.allowed_origins == ["https://acme.confessa.odinapi.by"]
+    assert resolved.allowed_origins == ["https://acme.confessa.by"]
 
 
 @pytest.mark.asyncio
@@ -89,8 +89,8 @@ async def test_resolve_admin_and_full_host_forms(sm: sessionmaker[Session]) -> N
 
     for identifier in (
         "acme-admin",
-        "acme.confessa.odinapi.by",
-        "acme-admin.confessa.odinapi.by",
+        "acme.confessa.by",
+        "acme-admin.confessa.by",
     ):
         resolved = await resolver.resolve_tenant(identifier)
         assert resolved is not None, identifier

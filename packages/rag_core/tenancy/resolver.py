@@ -55,7 +55,7 @@ def normalize_slug(identifier: str) -> str:
     same tenant ``acme``. Only the first DNS label is used if a full host is passed in.
     """
     label = identifier.strip().strip(".").lower()
-    # Accept a full host ("acme.confessa.odinapi.by") by taking the first label.
+    # Accept a full host ("acme.confessa.by") by taking the first label.
     if "." in label:
         label = label.split(".", 1)[0]
     if label.endswith(_ADMIN_SUFFIX):

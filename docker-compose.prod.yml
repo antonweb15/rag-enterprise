@@ -97,7 +97,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      CADDY_DOMAIN: ${CADDY_DOMAIN:-confessa.odinapi.by}
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-confessa.by}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

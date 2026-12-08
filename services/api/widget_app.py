@@ -81,7 +81,7 @@ class WidgetAPIApp:
         """Resolves tenant from in-memory registry or BaseTenantResolver.
 
         ``slug`` may be a bare slug (``acme``), a ``{slug}-admin`` label or a full host
-        (``acme.confessa.odinapi.by``); it is normalized to the canonical tenant slug before the
+        (``acme.confessa.by``); it is normalized to the canonical tenant slug before the
         in-memory lookup so the public contour and the on-demand-TLS gate agree on routing.
         """
         normalized = normalize_slug(slug)

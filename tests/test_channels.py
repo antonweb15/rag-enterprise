@@ -515,7 +515,7 @@ async def test_widget_api_asgi_endpoints() -> None:
     status, _, data = await call_asgi(
         "GET",
         "/api/v1/widget/tls-authorize",
-        query_string="domain=test-tenant.confessa.odinapi.by",
+        query_string="domain=test-tenant.confessa.by",
     )
     assert status == 200
     assert json.loads(data)["slug"] == "test-tenant"
@@ -523,14 +523,14 @@ async def test_widget_api_asgi_endpoints() -> None:
     status, _, _ = await call_asgi(
         "GET",
         "/api/v1/widget/tls-authorize",
-        query_string="domain=test-tenant-admin.confessa.odinapi.by",
+        query_string="domain=test-tenant-admin.confessa.by",
     )
     assert status == 200
     # Unknown host -> 404 (no certificate; abuse prevented).
     status, _, _ = await call_asgi(
         "GET",
         "/api/v1/widget/tls-authorize",
-        query_string="domain=evil.confessa.odinapi.by",
+        query_string="domain=evil.confessa.by",
     )
     assert status == 404
     # Missing domain param -> 400.
