@@ -68,9 +68,7 @@ class Tenant(Base):
     #   1) site snippet (/widget/v1.js) - always public, gated by Origin; toggled on/off here.
     #   2) chat page (https://{slug}.confessa.by/) - disabled | public | private.
     # `private` restricts access to magic-link emails matching the allowlists below.
-    widget_snippet_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    widget_snippet_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     widget_page_mode: Mapped[str] = mapped_column(Text, nullable=False, default="disabled")
     widget_allowed_emails: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     widget_allowed_domains: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)

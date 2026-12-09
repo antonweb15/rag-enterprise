@@ -59,9 +59,9 @@ def _page_shell(title: str, body: str) -> str:
     """Wraps a body fragment into a minimal, self-contained, no-dependency HTML document."""
     safe_title = html_escape(title)
     return (
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        "<meta name=\"robots\" content=\"noindex\">"
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex">'
         f"<title>{safe_title}</title>"
         "<style>body{font-family:system-ui,Arial,sans-serif;margin:0;min-height:100vh;"
         "display:flex;align-items:center;justify-content:center;background:#f5f6f8;color:#1f2430}"
@@ -79,7 +79,7 @@ def _render_not_activated_page() -> str:
     """Neutral screen for a disabled / unknown chat page."""
     return _page_shell(
         "Widget not activated",
-        "<div class=\"card\"><h1>Widget not activated</h1>"
+        '<div class="card"><h1>Widget not activated</h1>'
         "<p>This chat is currently unavailable.</p></div>",
     )
 
@@ -88,7 +88,7 @@ def _render_link_invalid_page() -> str:
     """Neutral screen for an invalid or expired magic link."""
     return _page_shell(
         "Link is invalid",
-        "<div class=\"card\"><h1>Link is invalid</h1>"
+        '<div class="card"><h1>Link is invalid</h1>'
         "<p>The link is expired or invalid. Please request a new sign-in link.</p></div>",
     )
 
@@ -96,12 +96,12 @@ def _render_link_invalid_page() -> str:
 def _render_magic_link_form(slug: str) -> str:
     """Private-mode screen: a single email field that requests a magic link."""
     body = (
-        "<div class=\"card\"><h1>Sign in to chat</h1>"
+        '<div class="card"><h1>Sign in to chat</h1>'
         "<p>Enter your email and we'll send you a sign-in link.</p>"
-        "<form id=\"f\"><input id=\"email\" type=\"email\" required "
-        "placeholder=\"you@example.com\">"
-        "<button type=\"submit\">Get the link</button></form>"
-        "<p id=\"msg\"></p></div>"
+        '<form id="f"><input id="email" type="email" required '
+        'placeholder="you@example.com">'
+        '<button type="submit">Get the link</button></form>'
+        '<p id="msg"></p></div>'
         "<script>document.getElementById('f').addEventListener('submit',async function(e){"
         "e.preventDefault();var em=document.getElementById('email').value;"
         "await fetch('/api/v1/widget/magic-link',{method:'POST',"
@@ -115,11 +115,11 @@ def _render_magic_link_form(slug: str) -> str:
 def _render_chat_page(slug: str, session_token: str | None) -> str:
     """Full-screen chat page (public or post-magic-link); session token injected when present."""
     safe_slug = html_escape(slug)
-    token_js = f"\"{html_escape(session_token)}\"" if session_token else "null"
+    token_js = f'"{html_escape(session_token)}"' if session_token else "null"
     body = (
-        "<div class=\"card\"><h1>Chat</h1>"
+        '<div class="card"><h1>Chat</h1>'
         f"<p>The widget is ready ({safe_slug}).</p></div>"
-        f"<script>window.__RAG_WIDGET__={{slug:\"{safe_slug}\",sessionToken:{token_js}}};</script>"
+        f'<script>window.__RAG_WIDGET__={{slug:"{safe_slug}",sessionToken:{token_js}}};</script>'
     )
     return _page_shell("Chat", body)
 

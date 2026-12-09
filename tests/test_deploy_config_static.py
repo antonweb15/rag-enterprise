@@ -47,7 +47,7 @@ def test_apex_landing_page_is_static_and_noindex() -> None:
     landing = (PROJECT_ROOT / "apps" / "landing" / "index.html").read_text(encoding="utf-8")
     robots = (PROJECT_ROOT / "apps" / "landing" / "robots.txt").read_text(encoding="utf-8")
     # No login form on the apex title page (no password input, no admin form action).
-    assert "type=\"password\"" not in landing
+    assert 'type="password"' not in landing
     assert "<form" not in landing
     # Marked noindex and points at the brand/landing site.
     assert "noindex" in landing

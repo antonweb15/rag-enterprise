@@ -841,9 +841,7 @@ class AdminAPIApp:
     def _tenant_slug_by_id(self, tenant_id: UUID) -> str | None:
         """Looks up a tenant slug by id (routing check for the admin-host hardening)."""
         with self.session_factory() as session:
-            row = session.execute(
-                select(orm.Tenant.slug).where(orm.Tenant.id == tenant_id)
-            ).first()
+            row = session.execute(select(orm.Tenant.slug).where(orm.Tenant.id == tenant_id)).first()
         return str(row[0]) if row is not None else None
 
     def _get_widget_settings(self, tenant_id: UUID | None) -> WidgetAddressingSettings:

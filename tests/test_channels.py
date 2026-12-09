@@ -786,13 +786,9 @@ async def test_widget_page_renders_per_mode() -> None:
 
     # disabled
     app = WidgetAPIApp(settings=settings)
-    disabled = TenantContext(
-        tenant_id=uuid4(), slug="dis", name="Dis", widget_page_mode="disabled"
-    )
+    disabled = TenantContext(tenant_id=uuid4(), slug="dis", name="Dis", widget_page_mode="disabled")
     app.register_tenant(disabled)
-    status, _, data = await _call_widget(
-        app, "GET", "/", headers={"host": "dis.confessa.by"}
-    )
+    status, _, data = await _call_widget(app, "GET", "/", headers={"host": "dis.confessa.by"})
     assert status == 200
     assert "not activated" in data.decode("utf-8").lower()
 
@@ -800,9 +796,7 @@ async def test_widget_page_renders_per_mode() -> None:
     app = WidgetAPIApp(settings=settings)
     public = TenantContext(tenant_id=uuid4(), slug="pub", name="Pub", widget_page_mode="public")
     app.register_tenant(public)
-    status, _, data = await _call_widget(
-        app, "GET", "/", headers={"host": "pub.confessa.by"}
-    )
+    status, _, data = await _call_widget(app, "GET", "/", headers={"host": "pub.confessa.by"})
     assert status == 200
     assert "__RAG_WIDGET__" in data.decode("utf-8")
 
