@@ -877,18 +877,13 @@ class AdminAPIApp:
             d.strip().lower().lstrip("@") for d in settings.widget_allowed_domains if d.strip()
         ]
         with self.session_factory() as session, session.begin():
-            result = session.execute(
-                orm.Tenant.__table__.update()
-                .where(orm.Tenant.id == tenant_id)
-                .values(
-                    widget_snippet_enabled=settings.widget_snippet_enabled,
-                    widget_page_mode=settings.widget_page_mode,
-                    widget_allowed_emails=normalized_emails,
-                    widget_allowed_domains=normalized_domains,
-                )
-            )
-            if result.rowcount == 0:
+            tenant = session.get(orm.Tenant, tenant_id)
+            if tenant is None:
                 raise ValueError(f"Tenant {tenant_id} not found")
+            tenant.widget_snippet_enabled = settings.widget_snippet_enabled
+            tenant.widget_page_mode = settings.widget_page_mode
+            tenant.widget_allowed_emails = normalized_emails
+            tenant.widget_allowed_domains = normalized_domains
         return WidgetAddressingSettings(
             widget_snippet_enabled=settings.widget_snippet_enabled,
             widget_page_mode=settings.widget_page_mode,
