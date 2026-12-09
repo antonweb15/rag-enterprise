@@ -1179,11 +1179,23 @@ class BackofficeService:
                     s3_bucket=request.s3_bucket,
                     s3_prefix=s3_prefix,
                     allowed_origins=list(request.allowed_origins),
+                    # Safe widget defaults: snippet off, chat page not activated (closed).
+                    widget_snippet_enabled=False,
+                    widget_page_mode="disabled",
+                    widget_allowed_emails=[],
+                    widget_allowed_domains=[],
                     config={},
                     created_at=now,
                     updated_at=now,
                 )
             )
+            # Flush the parent tenant BEFORE the dependent license/admin rows. On PostgreSQL the
+            # FK constraints (licenses.tenant_id, admin_users.tenant_id) are enforced immediately;
+            # relying on SQLAlchemy's unit-of-work ordering is not enough once an autoflush is
+            # triggered mid-transaction (e.g. by _set_customer_status below), which could emit the
+            # child INSERT before the tenant row exists -> ForeignKeyViolation. (SQLite in the unit
+            # tests does not enforce FKs by default, so this only surfaced on real Postgres.)
+            session.flush()
             session.add(
                 orm.License(
                     id=license_id,

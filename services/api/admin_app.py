@@ -29,6 +29,8 @@ from typing import Any
 from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
+
 from rag_core.admin.auth import (
     AuthError,
     CSRFError,
@@ -64,9 +66,12 @@ from rag_core.contracts.models import (
     TwoFactorVerifyRequest,
     UserCreateRequest,
     UserUpdateRequest,
+    WidgetAddressingSettings,
 )
 from rag_core.contracts.settings import Settings
+from rag_core.db import models as orm
 from rag_core.db.session import SessionFactory, build_session_factory
+from rag_core.tenancy.resolver import normalize_slug
 
 logger = logging.getLogger(__name__)
 
@@ -302,6 +307,21 @@ class AdminAPIApp:
             )
             await self._send_json(send, {"status": "ok", "message": "2FA disabled"})
             return
+
+        # Widget addressing settings (admin panel "Widget" section) - ADMIN role required.
+        if path == "/api/v1/admin/widget-settings":
+            user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
+            if method == "GET":
+                current = self._get_widget_settings(user.tenant_id)
+                await self._send_json(send, current.model_dump(mode="json"))
+                return
+            if method in ("PUT", "POST"):
+                self._verify_csrf(method, headers, token)
+                body = await self._read_json(receive)
+                req_ws = WidgetAddressingSettings.model_validate(body)
+                saved = self._update_widget_settings(user.tenant_id, req_ws)
+                await self._send_json(send, saved.model_dump(mode="json"))
+                return
 
         # Admin Users CRUD (§4, §13) - ADMIN role required
         if path == "/api/v1/admin/admin-users":
@@ -804,6 +824,97 @@ class AdminAPIApp:
     # -------------------------------------------------------------------------
     # Authentication handlers
     # -------------------------------------------------------------------------
+    def _host_slug(self, headers: dict[str, str]) -> str | None:
+        """Canonical tenant slug for the request ``Host`` ({slug}-admin.<domain>), or None."""
+        host = headers.get("host", "").split(":", 1)[0].strip()
+        if not host or "." not in host:
+            return None
+        return normalize_slug(host)
+
+    def _host_base_domain(self, headers: dict[str, str]) -> str | None:
+        """Base domain (everything after the first DNS label), e.g. ``confessa.by``."""
+        host = headers.get("host", "").split(":", 1)[0].strip()
+        if "." not in host:
+            return None
+        return host.split(".", 1)[1]
+
+    def _tenant_slug_by_id(self, tenant_id: UUID) -> str | None:
+        """Looks up a tenant slug by id (routing check for the admin-host hardening)."""
+        with self.session_factory() as session:
+            row = session.execute(
+                select(orm.Tenant.slug).where(orm.Tenant.id == tenant_id)
+            ).first()
+        return str(row[0]) if row is not None else None
+
+    def _get_widget_settings(self, tenant_id: UUID | None) -> WidgetAddressingSettings:
+        """Reads the tenant's widget addressing settings (admin panel "Widget" section)."""
+        if tenant_id is None:
+            raise ValueError("Widget settings require a tenant-scoped admin")
+        with self.session_factory() as session:
+            row = session.execute(
+                select(
+                    orm.Tenant.widget_snippet_enabled,
+                    orm.Tenant.widget_page_mode,
+                    orm.Tenant.widget_allowed_emails,
+                    orm.Tenant.widget_allowed_domains,
+                ).where(orm.Tenant.id == tenant_id)
+            ).first()
+        if row is None:
+            raise ValueError(f"Tenant {tenant_id} not found")
+        return WidgetAddressingSettings(
+            widget_snippet_enabled=bool(row[0]),
+            widget_page_mode=row[1] or "disabled",
+            widget_allowed_emails=list(row[2] or []),
+            widget_allowed_domains=list(row[3] or []),
+        )
+
+    def _update_widget_settings(
+        self, tenant_id: UUID | None, settings: WidgetAddressingSettings
+    ) -> WidgetAddressingSettings:
+        """Persists the tenant's widget addressing settings and returns the stored values."""
+        if tenant_id is None:
+            raise ValueError("Widget settings require a tenant-scoped admin")
+        normalized_emails = [e.strip().lower() for e in settings.widget_allowed_emails if e.strip()]
+        normalized_domains = [
+            d.strip().lower().lstrip("@") for d in settings.widget_allowed_domains if d.strip()
+        ]
+        with self.session_factory() as session, session.begin():
+            result = session.execute(
+                orm.Tenant.__table__.update()
+                .where(orm.Tenant.id == tenant_id)
+                .values(
+                    widget_snippet_enabled=settings.widget_snippet_enabled,
+                    widget_page_mode=settings.widget_page_mode,
+                    widget_allowed_emails=normalized_emails,
+                    widget_allowed_domains=normalized_domains,
+                )
+            )
+            if result.rowcount == 0:
+                raise ValueError(f"Tenant {tenant_id} not found")
+        return WidgetAddressingSettings(
+            widget_snippet_enabled=settings.widget_snippet_enabled,
+            widget_page_mode=settings.widget_page_mode,
+            widget_allowed_emails=normalized_emails,
+            widget_allowed_domains=normalized_domains,
+        )
+
+    async def _redirect_to_own_admin(
+        self, send: Callable[[dict[str, Any]], Any], owner_slug: str, headers: dict[str, str]
+    ) -> None:
+        """Soft 302 to the caller's own ``{slug}-admin.<domain>`` host (cookie is domain-wide)."""
+        base = self._host_base_domain(headers) or (
+            (self.settings.session_cookie_domain or "").lstrip(".") or "confessa.by"
+        )
+        location = f"https://{owner_slug}-admin.{base}/"
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 302,
+                "headers": [[b"location", location.encode("latin1")]],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
     async def _handle_login(
         self,
         receive: Callable[[], Any],
@@ -812,6 +923,24 @@ class AdminAPIApp:
         client_ip: str,
         user_agent: str | None,
     ) -> None:
+        host_slug = self._host_slug(headers)
+
+        # Addressing hardening (no oracle): an already-logged-in caller who opened someone else's
+        # `-admin` host is softly redirected to their own, instead of being shown a login form.
+        cookies = _parse_cookies(headers.get("cookie", ""))
+        existing_token = cookies.get(self.settings.session_cookie_name)
+        if existing_token and host_slug:
+            try:
+                existing = verify_admin_session_jwt(existing_token, secret=self.jwt_secret)
+                existing_tid = existing.get("tenant_id")
+                if existing_tid:
+                    owner_slug = self._tenant_slug_by_id(UUID(str(existing_tid)))
+                    if owner_slug and owner_slug != host_slug:
+                        await self._redirect_to_own_admin(send, owner_slug, headers)
+                        return
+            except Exception:  # noqa: BLE001 - invalid/expired cookie just falls through to login
+                pass
+
         body = await self._read_json(receive)
         req = AdminLoginRequest.model_validate(body)
 
@@ -867,6 +996,26 @@ class AdminAPIApp:
             # Mandatory 2FA for the admin role is not yet enrolled: issue a LIMITED session
             # (mfa=False) that can only reach /auth/me and /auth/2fa/* until enrollment completes.
             mfa_verified = False
+
+        # Addressing hardening (no oracle): credentials valid, but the login was submitted on a
+        # foreign `{slug}-admin` host. Fail with the SAME neutral 401 as a bad password so the
+        # endpoint never reveals that this email belongs to a different tenant / correct URL.
+        if host_slug and db_user.tenant_id is not None:
+            owner_slug = self._tenant_slug_by_id(db_user.tenant_id)
+            if owner_slug and owner_slug != host_slug:
+                self.service.log_auth_event(
+                    tenant_id=db_user.tenant_id,
+                    actor_user_id=db_user.id,
+                    actor_email=db_user.email,
+                    event_type="login_failed",
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                    payload={"reason": "wrong_admin_host"},
+                )
+                raise AuthError(
+                    "Invalid address, email or password. Check the link from your email.",
+                    status_code=401,
+                )
 
         user_read = AdminUserRead(
             id=db_user.id,

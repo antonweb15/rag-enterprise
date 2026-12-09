@@ -63,6 +63,17 @@ class Tenant(Base):
     s3_bucket: Mapped[str | None] = mapped_column(Text)
     s3_prefix: Mapped[str | None] = mapped_column(Text)
     allowed_origins: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # --- Widget addressing (migration 0011) ---
+    # Two independent widget entities (see services.api.widget_app):
+    #   1) site snippet (/widget/v1.js) - always public, gated by Origin; toggled on/off here.
+    #   2) chat page (https://{slug}.confessa.by/) - disabled | public | private.
+    # `private` restricts access to magic-link emails matching the allowlists below.
+    widget_snippet_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    widget_page_mode: Mapped[str] = mapped_column(Text, nullable=False, default="disabled")
+    widget_allowed_emails: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    widget_allowed_domains: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     config: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

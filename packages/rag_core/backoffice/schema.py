@@ -29,6 +29,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import INET
 
 backoffice_metadata = MetaData()
 
@@ -124,7 +125,11 @@ backoffice_audit_log_table = Table(
     Column("impersonated_tenant_id", Uuid(as_uuid=True)),
     Column("object_type", Text),
     Column("object_id", Text),
-    Column("ip_address", Text),
+    # On PostgreSQL the production column is INET (migration 0004); binding a plain VARCHAR raised
+    # "column ip_address is of type inet but expression is of type character varying" on real
+    # Postgres (not reproducible on the SQLite used in tests). Mirror db/models.py: INET on
+    # Postgres, Text on SQLite.
+    Column("ip_address", INET().with_variant(Text, "sqlite")),
     Column("user_agent", Text),
     Column("payload", JSON, nullable=False, default=dict),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),

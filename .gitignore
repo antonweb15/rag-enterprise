@@ -114,3 +114,9 @@ deepseek-criticism.md
 
 # Vendor internal cloud deployment plan (do not publish)
 DEPLOYMENT_CLOUD_PLAN.md
+
+# Internal URLs / access cheat-sheet (contains credentials — do not publish)
+URLS.md
+
+# Internal backoffice (vendor contour) access runbook (do not publish)
+BACKOFFICE.md

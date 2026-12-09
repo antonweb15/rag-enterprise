@@ -43,7 +43,7 @@ def create_session_jwt(
     *,
     tenant_id: UUID,
     user_id: UUID,
-    auth_mode: Literal["anonymous", "oidc"],
+    auth_mode: Literal["anonymous", "oidc", "magic_link"],
     secret: str,
     ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS,
     access_level: AccessLevel = AccessLevel.PUBLIC,
@@ -128,6 +128,82 @@ def verify_session_jwt(
         raise SessionSecurityError("Session token has expired")
 
     return payload
+
+
+_MAGIC_LINK_PURPOSE = "widget_magic_link"
+DEFAULT_MAGIC_LINK_TTL_SECONDS = 900
+
+
+def create_magic_link_token(
+    *,
+    tenant_id: UUID,
+    email: str,
+    secret: str,
+    ttl_seconds: int = DEFAULT_MAGIC_LINK_TTL_SECONDS,
+    now: float | None = None,
+) -> str:
+    """Signs a short-lived, single-purpose HS256 token for the widget private-mode magic link.
+
+    Carries the ``tenant_id`` and the ``email`` the link was issued for plus a ``purpose`` claim
+    so it can never be replayed as a chat session token (and vice versa). Verified by
+    :func:`verify_magic_link_token`.
+    """
+    issued_at = int(now if now is not None else time.time())
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "purpose": _MAGIC_LINK_PURPOSE,
+        "tenant_id": str(tenant_id),
+        "email": email,
+        "iat": issued_at,
+        "exp": issued_at + ttl_seconds,
+    }
+    header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    unsigned_token = f"{_base64url_encode(header_bytes)}.{_base64url_encode(payload_bytes)}"
+    signature = hmac.new(
+        secret.encode("utf-8"), unsigned_token.encode("ascii"), hashlib.sha256
+    ).digest()
+    return f"{unsigned_token}.{_base64url_encode(signature)}"
+
+
+def verify_magic_link_token(
+    token: str,
+    secret: str,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Verifies a magic-link token (signature, expiry, purpose); returns its claims.
+
+    Raises :class:`SessionSecurityError` on a bad signature, expiry or a wrong/absent
+    ``purpose`` claim (fail-closed).
+    """
+    claims = verify_session_jwt(token, secret, now=now)
+    if claims.get("purpose") != _MAGIC_LINK_PURPOSE:
+        raise SessionSecurityError("Token is not a widget magic-link token")
+    if not claims.get("tenant_id") or not claims.get("email"):
+        raise SessionSecurityError("Magic-link token is missing required claims")
+    return claims
+
+
+def email_allowed_for_widget(
+    email: str,
+    allowed_emails: list[str],
+    allowed_domains: list[str],
+) -> bool:
+    """Checks a normalized email against the private-mode allowlists (email OR domain).
+
+    Matching is case-insensitive. Domains may be given with or without a leading ``@``.
+    """
+    normalized = email.strip().lower()
+    if not normalized or "@" not in normalized:
+        return False
+    if normalized in {e.strip().lower() for e in allowed_emails}:
+        return True
+    domain = normalized.rsplit("@", 1)[1]
+    for allowed in allowed_domains:
+        cleaned = allowed.strip().lower().lstrip("@")
+        if cleaned and domain == cleaned:
+            return True
+    return False
 
 
 def validate_origin(origin: str | None, allowed_origins: list[str]) -> bool:

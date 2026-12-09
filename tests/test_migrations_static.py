@@ -28,6 +28,7 @@ _EXPECTED_CHAIN = [
     "0008_schema_grants",
     "0009_admin_users",
     "0010_backoffice_rls",
+    "0011_widget_addressing",
 ]
 
 # Destructive operations forbidden in upgrade() (storage_schema.md §5 item 4).

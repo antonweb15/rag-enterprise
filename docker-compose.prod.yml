@@ -65,6 +65,14 @@ services:
       - "8001"
     volumes:
       - backups:/app/backups
+    # The image HEALTHCHECK probes the widget port (8002); admin-api listens on 8001, so override
+    # it to hit the admin /healthz, otherwise the container is wrongly reported "unhealthy".
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -76,17 +84,17 @@ services:
     command: taskiq worker services.ingestion_worker.app:broker
     volumes:
       - hfcache:/app/.cache/huggingface
+    # The Taskiq worker exposes no HTTP port; the image HEALTHCHECK (widget :8002) does not apply,
+    # so disable it to avoid a spurious "unhealthy" status.
+    healthcheck:
+      test: ["NONE"]
     depends_on:
       migrate:
         condition: service_completed_successfully
 
-  # Optional Telegram channel. Disable by removing this service if the cloud offering is web-only.
-  telegram-bot:
-    <<: *cloud-image
-    command: python -m services.api.channels.telegram_bot
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
+  # Optional Telegram channel is intentionally OMITTED: this cloud offering is web-only and no
+  # TELEGRAM_BOT_TOKEN is configured, so the bot would just exit ("polling not started") and be
+  # restarted forever. Re-add a telegram-bot service here if/when a token-backed channel is wanted.
 
   # Sole public entrypoint. On-demand TLS mints a certificate per tenant subdomain on first
   # request (no wildcard cert needed); the ask endpoint gates which hosts are allowed.
@@ -101,6 +109,8 @@ services:
       CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-admin@confessa.by}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Static apex title page (variant A): served by file_server for the bare <domain> host.
+      - ./apps/landing:/srv/landing:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -112,3 +122,11 @@ volumes:
   hfcache:
   caddy_data:
   caddy_config:
+
+# The managed Supabase direct DSN (db.<ref>.supabase.co) resolves to IPv6 ONLY, so the default
+# Docker bridge must be IPv6-enabled for containers to reach it (the daemon also needs
+# "ipv6": true + "ip6tables": true + a fixed-cidr-v6 ULA for NAT masquerading to the host's
+# global IPv6). Without this the migrate/pg_dump step fails with "Network is unreachable".
+networks:
+  default:
+    enable_ipv6: true

@@ -2,7 +2,7 @@
 # deepseek-criticism.md "final checklist" item 1 (tenant routing + on-demand TLS, no wildcard).
 #
 # Routing model (apex + per-tenant subdomains of {$CADDY_DOMAIN}, default confessa.by):
-#   <domain> (apex)          -> admin-api:8001   (product entry / login; landing is on odinapi.by)
+#   <domain> (apex)          -> static landing  (file_server; no login form, no admin-api)
 #   {tenant}.<domain>        -> widget-api:8002  (public anonymous widget/chat contour)
 #   {tenant}-admin.<domain>  -> admin-api:8001   (that tenant's own admin SPA + /api/v1/admin/*)
 # The subdomain travels to the app as the HTTP Host header; widget_app.normalize_slug() turns
@@ -22,12 +22,12 @@
 	}
 }
 
-# --- App entry (apex): <domain> -> admin-api (login) ---------------------------------------
-# The landing/marketing page lives on a SEPARATE brand domain (odinapi.by) - NOT here.
-# The bare apex confessa.by is the product entry point (login / admin SPA shell). Its host is
-# known ahead of time, so Caddy obtains an ordinary ACME certificate automatically (no on-demand,
-# no wildcard, no `ask` gate). This block is matched explicitly and never collides with the
-# wildcard blocks below, which only cover subdomains ({tenant}. / {tenant}-admin.).
+# --- App entry (apex): <domain> -> static title page (variant A) ----------------------------
+# The bare apex confessa.by serves a STATIC title page (file_server) - NOT the admin login and NOT
+# admin-api. It explains what Confessa is, links to the brand/landing site (odinapi.by) and shows
+# the "already have access?" URL formats; it is marked noindex + robots.txt. Admin login lives on
+# the per-tenant {tenant}-admin.<domain> hosts only. The apex host is known ahead of time, so Caddy
+# obtains an ordinary ACME certificate automatically (no on-demand, no wildcard, no `ask` gate).
 {$CADDY_DOMAIN:confessa.by} {
 	encode gzip zstd
 	header {
@@ -35,7 +35,8 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 	}
-	reverse_proxy admin-api:8001
+	root * /srv/landing
+	file_server
 }
 
 # --- www -> apex redirect -------------------------------------------------------------------

@@ -18,6 +18,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -30,8 +31,11 @@ from rag_core.channels.rest_sse import RestSSEChannel, format_sse_event
 from rag_core.channels.session import (
     SessionSecurityError,
     build_widget_user_context,
+    create_magic_link_token,
     create_session_jwt,
+    email_allowed_for_widget,
     validate_origin,
+    verify_magic_link_token,
     verify_session_jwt,
 )
 from rag_core.contracts.enums import AccessLevel, ChannelType
@@ -45,9 +49,79 @@ from rag_core.contracts.models import (
 from rag_core.contracts.settings import Settings
 from rag_core.db.session import build_session_factory
 from rag_core.generation.pipeline import GenerationPipeline
+from rag_core.notifications.email import EmailDeliveryError, send_email
 from rag_core.tenancy.resolver import SqlAlchemyTenantResolver, normalize_slug
 
 logger = logging.getLogger(__name__)
+
+
+def _page_shell(title: str, body: str) -> str:
+    """Wraps a body fragment into a minimal, self-contained, no-dependency HTML document."""
+    safe_title = html_escape(title)
+    return (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "<meta name=\"robots\" content=\"noindex\">"
+        f"<title>{safe_title}</title>"
+        "<style>body{font-family:system-ui,Arial,sans-serif;margin:0;min-height:100vh;"
+        "display:flex;align-items:center;justify-content:center;background:#f5f6f8;color:#1f2430}"
+        ".card{max-width:420px;padding:32px;background:#fff;border-radius:12px;"
+        "box-shadow:0 6px 24px rgba(0,0,0,.08);text-align:center}"
+        "input{width:100%;padding:12px;margin:12px 0;border:1px solid #cdd3dd;border-radius:8px;"
+        "box-sizing:border-box;font-size:15px}"
+        "button{width:100%;padding:12px;border:0;border-radius:8px;background:#2f6bff;color:#fff;"
+        "font-size:15px;cursor:pointer}</style></head>"
+        f"<body>{body}</body></html>"
+    )
+
+
+def _render_not_activated_page() -> str:
+    """Neutral screen for a disabled / unknown chat page."""
+    return _page_shell(
+        "Widget not activated",
+        "<div class=\"card\"><h1>Widget not activated</h1>"
+        "<p>This chat is currently unavailable.</p></div>",
+    )
+
+
+def _render_link_invalid_page() -> str:
+    """Neutral screen for an invalid or expired magic link."""
+    return _page_shell(
+        "Link is invalid",
+        "<div class=\"card\"><h1>Link is invalid</h1>"
+        "<p>The link is expired or invalid. Please request a new sign-in link.</p></div>",
+    )
+
+
+def _render_magic_link_form(slug: str) -> str:
+    """Private-mode screen: a single email field that requests a magic link."""
+    body = (
+        "<div class=\"card\"><h1>Sign in to chat</h1>"
+        "<p>Enter your email and we'll send you a sign-in link.</p>"
+        "<form id=\"f\"><input id=\"email\" type=\"email\" required "
+        "placeholder=\"you@example.com\">"
+        "<button type=\"submit\">Get the link</button></form>"
+        "<p id=\"msg\"></p></div>"
+        "<script>document.getElementById('f').addEventListener('submit',async function(e){"
+        "e.preventDefault();var em=document.getElementById('email').value;"
+        "await fetch('/api/v1/widget/magic-link',{method:'POST',"
+        "headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em})});"
+        "document.getElementById('msg').textContent="
+        "'If the address is allowed, an email has been sent. Please check your inbox.';});</script>"
+    )
+    return _page_shell("Sign in to chat", body)
+
+
+def _render_chat_page(slug: str, session_token: str | None) -> str:
+    """Full-screen chat page (public or post-magic-link); session token injected when present."""
+    safe_slug = html_escape(slug)
+    token_js = f"\"{html_escape(session_token)}\"" if session_token else "null"
+    body = (
+        "<div class=\"card\"><h1>Chat</h1>"
+        f"<p>The widget is ready ({safe_slug}).</p></div>"
+        f"<script>window.__RAG_WIDGET__={{slug:\"{safe_slug}\",sessionToken:{token_js}}};</script>"
+    )
+    return _page_shell("Chat", body)
 
 
 class WidgetAPIApp:
@@ -126,6 +200,18 @@ class WidgetAPIApp:
             await self._send_json(send, 200, {"status": "ok", "contour": "widget-api"})
             return
 
+        if path == "/" and method == "GET":
+            await self._handle_widget_page(headers, send)
+            return
+
+        if path == "/api/v1/widget/magic-link" and method == "POST":
+            await self._handle_magic_link_request(receive, send, headers)
+            return
+
+        if path == "/api/v1/widget/magic-link/verify" and method == "GET":
+            await self._handle_magic_link_verify(scope, send, headers)
+            return
+
         if path == "/api/v1/widget/session" and method == "POST":
             await self._handle_session(receive, send, headers)
             return
@@ -143,7 +229,7 @@ class WidgetAPIApp:
             return
 
         if path in ("/widget/v1.js", "/widget/v1"):
-            await self._handle_static_widget_js(send)
+            await self._handle_static_widget_js(send, headers)
             return
 
         if path == "/api/v1/widget/tls-authorize" and method == "GET":
@@ -198,27 +284,61 @@ class WidgetAPIApp:
             )
             return
 
-        # Strict Origin allowlist validation without wildcards
-        origin = headers.get("origin")
-        if not validate_origin(origin, tenant.allowed_origins):
-            logger.warning(
-                "Rejected widget handshake for tenant '%s' with disallowed Origin '%s'",
-                req.slug,
-                origin,
-            )
-            await self._send_json(
-                send,
-                403,
-                {"error": "Origin not allowed by tenant policy"},
-            )
-            return
-
         # Resolve access level and user
         if req.auth_mode == "anonymous":
+            # The anonymous handshake backs the public site snippet (Origin-gated) and the public
+            # chat page. It is refused when the tenant exposes neither (disabled + snippet off) and
+            # when the chat page is `private` (that path must go through the magic-link flow).
+            if tenant.widget_page_mode == "private":
+                await self._send_json(
+                    send,
+                    403,
+                    {"error": "This widget requires a magic-link sign-in"},
+                )
+                return
+            if tenant.widget_page_mode == "disabled" and not tenant.widget_snippet_enabled:
+                await self._send_json(send, 403, {"error": "Widget is not activated"})
+                return
+            # Strict Origin allowlist validation without wildcards.
+            origin = headers.get("origin")
+            if not validate_origin(origin, tenant.allowed_origins):
+                logger.warning(
+                    "Rejected widget handshake for tenant '%s' with disallowed Origin '%s'",
+                    req.slug,
+                    origin,
+                )
+                await self._send_json(
+                    send,
+                    403,
+                    {"error": "Origin not allowed by tenant policy"},
+                )
+                return
             user_id = uuid4()
             access_level = AccessLevel.PUBLIC
             subject = None
             group_ids: list[UUID] = []
+        elif req.auth_mode == "magic_link":
+            # Private chat page: only a valid, unexpired magic-link token grants a session.
+            if tenant.widget_page_mode != "private":
+                await self._send_json(
+                    send, 403, {"error": "Magic-link sign-in is not enabled for this widget"}
+                )
+                return
+            if not req.magic_token:
+                await self._send_json(send, 401, {"error": "Missing magic_token"})
+                return
+            try:
+                claims = verify_magic_link_token(req.magic_token, self.jwt_secret)
+            except SessionSecurityError as exc:
+                await self._send_json(send, 401, {"error": f"Invalid magic-link token: {exc}"})
+                return
+            if claims.get("tenant_id") != str(tenant.tenant_id):
+                await self._send_json(send, 401, {"error": "Magic-link token tenant mismatch"})
+                return
+            user_id = uuid4()
+            access_level = AccessLevel.PUBLIC
+            subject = str(claims.get("email"))
+            group_ids = []
         elif req.auth_mode == "oidc":
             if not req.id_token:
                 await self._send_json(send, 401, {"error": "Missing id_token for oidc auth_mode"})
@@ -488,8 +608,164 @@ class WidgetAPIApp:
             send, 200, {"status": "ok", "message": "Feedback recorded", "trace_id": str(trace_id)}
         )
 
-    async def _handle_static_widget_js(self, send: Callable[[dict[str, Any]], Any]) -> None:
-        """Serves the widget embed script bundle."""
+    async def _resolve_tenant_from_host(self, headers: dict[str, str]) -> TenantContext | None:
+        """Resolves the tenant for the current request from the ``Host`` header.
+
+        The chat page (``https://{slug}.confessa.by/``) and the snippet bundle both key off the
+        subdomain, which ``normalize_slug`` reduces to the canonical tenant slug.
+        """
+        host = headers.get("host", "")
+        if not host:
+            return None
+        return await self._resolve_tenant(host)
+
+    async def _handle_widget_page(
+        self,
+        headers: dict[str, str],
+        send: Callable[[dict[str, Any]], Any],
+    ) -> None:
+        """Renders GET / for the chat page per the tenant's ``widget_page_mode``.
+
+        disabled -> neutral "not activated" screen; public -> anonymous full-screen chat;
+        private -> an email form that requests a magic link.
+        """
+        tenant = await self._resolve_tenant_from_host(headers)
+        if tenant is None or not tenant.is_active:
+            await self._send_html(send, 404, _render_not_activated_page())
+            return
+        mode = tenant.widget_page_mode
+        if mode == "public":
+            await self._send_html(send, 200, _render_chat_page(tenant.slug, session_token=None))
+        elif mode == "private":
+            await self._send_html(send, 200, _render_magic_link_form(tenant.slug))
+        else:
+            await self._send_html(send, 200, _render_not_activated_page())
+
+    async def _handle_magic_link_request(
+        self,
+        receive: Callable[[], Any],
+        send: Callable[[dict[str, Any]], Any],
+        headers: dict[str, str],
+    ) -> None:
+        """POST /api/v1/widget/magic-link - emails a one-time sign-in link to allowed addresses.
+
+        The response is ALWAYS neutral ("if the address is allowed, a link has been sent") so the
+        endpoint is not an oracle for which emails are provisioned. The email is only actually sent
+        when the address matches the tenant's private-mode allowlists.
+        """
+        neutral = {"status": "ok", "message": "If the address is allowed, a link has been sent."}
+        tenant = await self._resolve_tenant_from_host(headers)
+        body_bytes = await self._read_body(receive)
+        try:
+            body = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+            email = str(body.get("email", "")).strip()
+        except Exception:  # noqa: BLE001
+            await self._send_json(send, 400, {"error": "Malformed JSON body"})
+            return
+
+        # Stay neutral even for an unknown/non-private tenant or a disallowed email.
+        if (
+            tenant is not None
+            and tenant.is_active
+            and tenant.widget_page_mode == "private"
+            and email
+            and email_allowed_for_widget(
+                email, tenant.widget_allowed_emails, tenant.widget_allowed_domains
+            )
+        ):
+            magic_token = create_magic_link_token(
+                tenant_id=tenant.tenant_id,
+                email=email,
+                secret=self.jwt_secret,
+                ttl_seconds=self.settings.widget_magic_link_ttl_seconds,
+            )
+            base = self.settings.widget_public_base_url.format(slug=tenant.slug).rstrip("/")
+            link = f"{base}/api/v1/widget/magic-link/verify?token={magic_token}"
+            subject = f"Your sign-in link for {tenant.name} chat"
+            text_body = (
+                f"Hello!\n\nFollow this link to open the chat (the link is valid for a "
+                f"limited time):\n{link}\n\nIf you did not request sign-in, simply "
+                f"ignore this email."
+            )
+            html_body = (
+                f"<p>Hello!</p><p>Click the button to open the chat "
+                f'(the link is valid for a limited time):</p><p><a href="{link}">Open chat</a>'
+                f"</p><p>If you did not request sign-in, simply ignore this email.</p>"
+            )
+            try:
+                await asyncio.to_thread(
+                    send_email, email, subject, html_body, text_body, settings=self.settings
+                )
+            except EmailDeliveryError as exc:
+                # Log, but keep the response neutral so delivery problems are not an oracle.
+                logger.warning("Magic-link email delivery failed: %s", exc)
+
+        await self._send_json(send, 200, neutral)
+
+    async def _handle_magic_link_verify(
+        self,
+        scope: dict[str, Any],
+        send: Callable[[dict[str, Any]], Any],
+        headers: dict[str, str],
+    ) -> None:
+        """GET /api/v1/widget/magic-link/verify?token=... - validates and opens the chat.
+
+        On a valid token (signature + TTL + tenant match) a widget session JWT is minted and the
+        chat page is rendered with the session already injected.
+        """
+        qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
+        token = (qs.get("token") or [""])[0]
+        tenant = await self._resolve_tenant_from_host(headers)
+        if tenant is None or not tenant.is_active or tenant.widget_page_mode != "private":
+            await self._send_html(send, 404, _render_not_activated_page())
+            return
+        try:
+            claims = verify_magic_link_token(token, self.jwt_secret)
+        except SessionSecurityError:
+            await self._send_html(send, 401, _render_link_invalid_page())
+            return
+        if claims.get("tenant_id") != str(tenant.tenant_id):
+            await self._send_html(send, 401, _render_link_invalid_page())
+            return
+
+        session_token = create_session_jwt(
+            tenant_id=tenant.tenant_id,
+            user_id=uuid4(),
+            auth_mode="magic_link",
+            secret=self.jwt_secret,
+            ttl_seconds=3600,
+            access_level=AccessLevel.PUBLIC,
+            subject=str(claims.get("email")),
+        )
+        await self._send_html(
+            send, 200, _render_chat_page(tenant.slug, session_token=session_token)
+        )
+
+    async def _send_html(
+        self, send: Callable[[dict[str, Any]], Any], status: int, html: str
+    ) -> None:
+        body = html.encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"text/html; charset=utf-8"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    async def _handle_static_widget_js(
+        self, send: Callable[[dict[str, Any]], Any], headers: dict[str, str]
+    ) -> None:
+        """Serves the widget embed script bundle, ONLY when the tenant's snippet is enabled."""
+        tenant = await self._resolve_tenant_from_host(headers)
+        if tenant is None or not tenant.is_active or not tenant.widget_snippet_enabled:
+            await self._send_json(send, 403, {"error": "Widget snippet is not enabled"})
+            return
         dist_path = Path(__file__).resolve().parent.parent.parent / "apps" / "widget" / "dist"
         js_file = None
         if dist_path.exists():

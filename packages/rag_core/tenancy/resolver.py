@@ -73,6 +73,10 @@ def _domain_tenant_from_orm(row: models.Tenant) -> TenantContext:
         s3_bucket=row.s3_bucket,
         s3_prefix=row.s3_prefix,
         allowed_origins=list(row.allowed_origins or []),
+        widget_snippet_enabled=bool(row.widget_snippet_enabled),
+        widget_page_mode=row.widget_page_mode or "disabled",
+        widget_allowed_emails=list(row.widget_allowed_emails or []),
+        widget_allowed_domains=list(row.widget_allowed_domains or []),
     )
 
 

@@ -38,9 +38,12 @@ from rag_core.channels.rest_sse import RestSSEChannel
 from rag_core.channels.session import (
     SessionSecurityError,
     build_widget_user_context,
+    create_magic_link_token,
     create_session_jwt,
+    email_allowed_for_widget,
     resolve_api_url_for_mode,
     validate_origin,
+    verify_magic_link_token,
     verify_session_jwt,
 )
 from rag_core.channels.telegram import (
@@ -408,6 +411,7 @@ async def test_widget_api_asgi_endpoints() -> None:
         slug="test-tenant",
         name="Test Tenant",
         allowed_origins=["https://allowed.domain.com"],
+        widget_page_mode="public",
     )
     app.register_tenant(tenant)
 
@@ -664,3 +668,289 @@ def test_session_jwt_algorithm_and_iat_validation() -> None:
     )
     with pytest.raises(SessionSecurityError, match="Session token issued in the future"):
         verify_session_jwt(future_token, secret)
+
+
+# --- 15. Widget private-mode email allowlist ---
+def test_email_allowed_for_widget_matches_email_and_domain() -> None:
+    """email_allowed_for_widget matches by explicit email or by domain, case-insensitively."""
+    allowed_emails = ["Boss@Acme.com"]
+    allowed_domains = ["@partner.io", "example.org"]
+
+    # Explicit email (case-insensitive).
+    assert email_allowed_for_widget("boss@acme.com", allowed_emails, allowed_domains) is True
+    # Domain with a leading '@'.
+    assert email_allowed_for_widget("jane@partner.io", allowed_emails, allowed_domains) is True
+    # Domain without a leading '@'.
+    assert email_allowed_for_widget("jim@example.org", allowed_emails, allowed_domains) is True
+    # Not on any allowlist.
+    assert email_allowed_for_widget("evil@other.com", allowed_emails, allowed_domains) is False
+    # Malformed address.
+    assert email_allowed_for_widget("not-an-email", allowed_emails, allowed_domains) is False
+    # Empty allowlists reject everything (fail-closed).
+    assert email_allowed_for_widget("boss@acme.com", [], []) is False
+
+
+# --- 16. Magic-link token round-trip ---
+def test_magic_link_token_roundtrip_and_fail_closed() -> None:
+    """Magic-link tokens round-trip, reject expiry, tamper, and cross-purpose replay."""
+    import time
+
+    secret = "test-secret-at-least-32-chars-long-123456"
+    tenant_id = uuid4()
+    token = create_magic_link_token(
+        tenant_id=tenant_id, email="boss@acme.com", secret=secret, ttl_seconds=900
+    )
+    claims = verify_magic_link_token(token, secret)
+    assert claims["tenant_id"] == str(tenant_id)
+    assert claims["email"] == "boss@acme.com"
+
+    # Expired token is rejected.
+    expired = create_magic_link_token(
+        tenant_id=tenant_id,
+        email="boss@acme.com",
+        secret=secret,
+        ttl_seconds=900,
+        now=time.time() - 1000,
+    )
+    with pytest.raises(SessionSecurityError):
+        verify_magic_link_token(expired, secret)
+
+    # A plain session JWT must NOT verify as a magic-link token (purpose claim is enforced).
+    session_token = create_session_jwt(
+        tenant_id=tenant_id, user_id=uuid4(), auth_mode="anonymous", secret=secret
+    )
+    with pytest.raises(SessionSecurityError, match="not a widget magic-link token"):
+        verify_magic_link_token(session_token, secret)
+
+
+def _private_tenant(slug: str = "priv-tenant") -> TenantContext:
+    return TenantContext(
+        tenant_id=uuid4(),
+        slug=slug,
+        name="Private Tenant",
+        allowed_origins=[f"https://{slug}.confessa.by"],
+        widget_page_mode="private",
+        widget_allowed_emails=["boss@acme.com"],
+        widget_allowed_domains=["@partner.io"],
+    )
+
+
+async def _call_widget(
+    app: WidgetAPIApp,
+    method: str,
+    path: str,
+    *,
+    body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    query_string: str = "",
+) -> tuple[int, dict[str, str], bytes]:
+    req_headers = [
+        (k.lower().encode("latin1"), v.encode("latin1")) for k, v in (headers or {}).items()
+    ]
+    body_bytes = json.dumps(body).encode("utf-8") if body else b""
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "headers": req_headers,
+        "query_string": query_string.encode("latin1"),
+        "client": ("127.0.0.1", 12345),
+    }
+    status_code = 0
+    resp_headers: dict[str, str] = {}
+    body_chunks: list[bytes] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body_bytes, "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        nonlocal status_code, resp_headers
+        if message["type"] == "http.response.start":
+            status_code = message["status"]
+            for k, v in message.get("headers", []):
+                resp_headers[k.decode("latin1").lower()] = v.decode("latin1")
+        elif message["type"] == "http.response.body":
+            body_chunks.append(message.get("body", b""))
+
+    await app(scope, receive, send)
+    return status_code, resp_headers, b"".join(body_chunks)
+
+
+# --- 17. Widget chat page renders per widget_page_mode ---
+@pytest.mark.asyncio
+async def test_widget_page_renders_per_mode() -> None:
+    """GET / renders: disabled -> not-activated, public -> chat, private -> magic-link form."""
+    from rag_core.contracts.settings import Settings
+
+    settings = Settings(jwt_secret="a" * 40)
+
+    # disabled
+    app = WidgetAPIApp(settings=settings)
+    disabled = TenantContext(
+        tenant_id=uuid4(), slug="dis", name="Dis", widget_page_mode="disabled"
+    )
+    app.register_tenant(disabled)
+    status, _, data = await _call_widget(
+        app, "GET", "/", headers={"host": "dis.confessa.by"}
+    )
+    assert status == 200
+    assert "not activated" in data.decode("utf-8").lower()
+
+    # public
+    app = WidgetAPIApp(settings=settings)
+    public = TenantContext(tenant_id=uuid4(), slug="pub", name="Pub", widget_page_mode="public")
+    app.register_tenant(public)
+    status, _, data = await _call_widget(
+        app, "GET", "/", headers={"host": "pub.confessa.by"}
+    )
+    assert status == 200
+    assert "__RAG_WIDGET__" in data.decode("utf-8")
+
+    # private
+    app = WidgetAPIApp(settings=settings)
+    priv = _private_tenant()
+    app.register_tenant(priv)
+    status, _, data = await _call_widget(
+        app, "GET", "/", headers={"host": "priv-tenant.confessa.by"}
+    )
+    assert status == 200
+    assert "email" in data.decode("utf-8").lower()
+
+
+# --- 18. Magic-link request/verify end to end (SMTP mocked) ---
+@pytest.mark.asyncio
+async def test_magic_link_request_and_verify(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allowed email triggers an email and the link opens a chat; disallowed stays neutral."""
+    import services.api.widget_app as widget_module
+    from rag_core.contracts.settings import Settings
+
+    settings = Settings(jwt_secret="a" * 40)
+    app = WidgetAPIApp(settings=settings)
+    tenant = _private_tenant()
+    app.register_tenant(tenant)
+
+    sent: list[tuple[str, str]] = []
+
+    def fake_send_email(to, subject, html_body, text_body, *, settings=None):  # type: ignore[no-untyped-def]
+        sent.append((to, html_body))
+
+    monkeypatch.setattr(widget_module, "send_email", fake_send_email)
+
+    host = {"host": "priv-tenant.confessa.by"}
+
+    # Allowed email -> neutral response AND an email actually sent.
+    status, _, data = await _call_widget(
+        app, "POST", "/api/v1/widget/magic-link", body={"email": "boss@acme.com"}, headers=host
+    )
+    assert status == 200
+    assert json.loads(data)["status"] == "ok"
+    assert len(sent) == 1
+    assert sent[0][0] == "boss@acme.com"
+
+    # Extract the magic-link token from the email body and verify it opens the chat.
+    import re
+
+    match = re.search(r"token=([A-Za-z0-9_\-\.]+)", sent[0][1])
+    assert match is not None
+    token = match.group(1)
+    status, _, data = await _call_widget(
+        app, "GET", "/api/v1/widget/magic-link/verify", query_string=f"token={token}", headers=host
+    )
+    assert status == 200
+    assert "__RAG_WIDGET__" in data.decode("utf-8")
+
+    # Disallowed email -> SAME neutral response, but NO email sent (no oracle).
+    sent.clear()
+    status, _, data = await _call_widget(
+        app, "POST", "/api/v1/widget/magic-link", body={"email": "evil@other.com"}, headers=host
+    )
+    assert status == 200
+    assert json.loads(data)["status"] == "ok"
+    assert sent == []
+
+    # Tampered/invalid token -> 401.
+    status, _, _ = await _call_widget(
+        app,
+        "GET",
+        "/api/v1/widget/magic-link/verify",
+        query_string="token=not.a.valid.token",
+        headers=host,
+    )
+    assert status == 401
+
+
+# --- 19. Snippet bundle gate ---
+@pytest.mark.asyncio
+async def test_widget_snippet_served_only_when_enabled() -> None:
+    """/widget/v1.js is refused (403) unless the tenant's snippet toggle is enabled."""
+    app = WidgetAPIApp()
+    off = TenantContext(tenant_id=uuid4(), slug="snip", name="Snip", widget_snippet_enabled=False)
+    app.register_tenant(off)
+    status, _, _ = await _call_widget(
+        app, "GET", "/widget/v1.js", headers={"host": "snip.confessa.by"}
+    )
+    assert status == 403
+
+    on = TenantContext(tenant_id=uuid4(), slug="snip2", name="Snip2", widget_snippet_enabled=True)
+    app.register_tenant(on)
+    status, hdrs, _ = await _call_widget(
+        app, "GET", "/widget/v1.js", headers={"host": "snip2.confessa.by"}
+    )
+    assert status == 200
+    assert "javascript" in hdrs["content-type"]
+
+
+# --- 20. SMTP email delivery (socket mocked) ---
+def test_send_email_uses_smtp_with_starttls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """send_email connects, performs STARTTLS, logs in and sends the message via SMTP."""
+    import smtplib
+
+    from rag_core.contracts.settings import Settings
+    from rag_core.notifications.email import EmailDeliveryError, send_email
+
+    events: list[str] = []
+    sent_messages: list[Any] = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=30):  # type: ignore[no-untyped-def]
+            events.append(f"connect:{host}:{port}")
+
+        def __enter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        def __exit__(self, *args):  # type: ignore[no-untyped-def]
+            return False
+
+        def ehlo(self):  # type: ignore[no-untyped-def]
+            events.append("ehlo")
+
+        def starttls(self, context=None):  # type: ignore[no-untyped-def]
+            events.append("starttls")
+
+        def login(self, user, password):  # type: ignore[no-untyped-def]
+            events.append(f"login:{user}")
+
+        def send_message(self, message):  # type: ignore[no-untyped-def]
+            sent_messages.append(message)
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+
+    settings = Settings(
+        smtp_host="smtp.example.com",
+        smtp_port=587,
+        smtp_user="relay-user",
+        smtp_password="relay-pass",
+        smtp_from="noreply@confessa.by",
+        smtp_from_name="Confessa",
+    )
+    send_email("boss@acme.com", "Subject", "<p>HTML</p>", "Text", settings=settings)
+
+    assert "connect:smtp.example.com:587" in events
+    assert "starttls" in events
+    assert "login:relay-user" in events
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["To"] == "boss@acme.com"
+
+    # Missing SMTP config -> fail-loud.
+    with pytest.raises(EmailDeliveryError):
+        send_email("boss@acme.com", "S", "<p>h</p>", "t", settings=Settings())

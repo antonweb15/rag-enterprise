@@ -33,10 +33,18 @@ LABEL org.opencontainers.image.title="rag-core-cloud" \
 RUN groupadd --system rag && useradd --system --gid rag --home-dir ${APP_HOME} rag
 
 # System deps:
-#   - postgresql-client: the pre-upgrade pg_dump backup hook (entrypoint, RUN_MIGRATIONS=1);
+#   - postgresql-client-17: the pre-upgrade pg_dump backup hook (entrypoint, RUN_MIGRATIONS=1).
+#     Pinned to MAJOR 17 from the official PGDG repo because managed Supabase runs PostgreSQL 17 and
+#     pg_dump refuses to dump a server newer than itself ("server version mismatch"); Debian
+#     bookworm only ships pg_dump 15.
 #   - build-essential: some ML wheels (FlagEmbedding/torch deps) may need a compiler at install.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client build-essential \
+    && apt-get install -y --no-install-recommends curl ca-certificates gnupg build-essential \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR ${APP_HOME}
@@ -45,8 +53,14 @@ WORKDIR ${APP_HOME}
 # Readable source is fine here (vendor-operated); no cythonize/watermark stage.
 COPY pyproject.toml README.md ./
 COPY packages ./packages
+# CPU-only torch FIRST: this is a CPU-only VPS (no GPU). Installing torch from the PyTorch CPU
+# index up-front means the ML extras below see torch already satisfied and never pull the default
+# CUDA build from PyPI (which drags in ~2-3 GB of nvidia-cu* wheels, blowing up image size and
+# the build cache / disk). bge-m3 + FlashRank run fine on CPU.
 RUN python -m pip install --upgrade pip \
-    && pip install ".[ingestion,retrieval,channels]"
+    && pip install --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install ".[ingestion,retrieval,channels]" \
+    && pip install "uvicorn[standard]>=0.30"
 
 # Open transport layer, migrations, entrypoint and the pre-built admin SPA.
 COPY services ./services

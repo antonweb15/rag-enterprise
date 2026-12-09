@@ -191,20 +191,41 @@ class TenantContext(CoreModel):
     s3_bucket: str | None = None
     s3_prefix: str | None = None
     allowed_origins: list[str] = Field(default_factory=list)  # strict domain list, no wildcard
+    # --- Widget addressing (see services.api.widget_app) ---
+    widget_snippet_enabled: bool = False  # /widget/v1.js served only when true
+    # chat page https://{slug}.confessa.by/ : disabled | public | private
+    widget_page_mode: Literal["disabled", "public", "private"] = "disabled"
+    widget_allowed_emails: list[str] = Field(default_factory=list)  # private-mode email allowlist
+    widget_allowed_domains: list[str] = Field(default_factory=list)  # private-mode domain allowlist
+
+
+class WidgetAddressingSettings(CoreModel):
+    """Admin-editable widget addressing settings for a tenant (admin panel "Widget" section).
+
+    Mirrors the ``tenants.widget_*`` columns: the site-snippet toggle and the chat-page mode plus
+    the private-mode email/domain allowlists.
+    """
+
+    widget_snippet_enabled: bool = False
+    widget_page_mode: Literal["disabled", "public", "private"] = "disabled"
+    widget_allowed_emails: list[str] = Field(default_factory=list)
+    widget_allowed_domains: list[str] = Field(default_factory=list)
 
 
 class WebWidgetSessionRequest(CoreModel):
     slug: str
-    # Stage C: 'oidc' requires a valid id_token/assertion
-    auth_mode: Literal["anonymous", "oidc"] = "anonymous"
+    # Stage C: 'oidc' requires a valid id_token/assertion.
+    # 'magic_link' (widget private mode): requires a valid one-time magic_token (email-gated).
+    auth_mode: Literal["anonymous", "oidc", "magic_link"] = "anonymous"
     id_token: str | None = None  # OIDC id_token / SAML assertion (verified on the backend)
+    magic_token: str | None = None  # one-time magic-link token (private mode)
 
 
 class WebWidgetSessionResponse(CoreModel):
     session_token: str
     tenant_id: UUID
     expires_in: int = 3600
-    auth_mode: Literal["anonymous", "oidc"] = "anonymous"
+    auth_mode: Literal["anonymous", "oidc", "magic_link"] = "anonymous"
     # For 'oidc': subject + groups are placed into the session_token (JWT) on the backend after
     # IdP verification; the resulting access_level is recomputed from the groups/user.
 

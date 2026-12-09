@@ -30,11 +30,30 @@ def _compose() -> str:
     return COMPOSE_PROD.read_text(encoding="utf-8")
 
 
-def test_caddyfile_has_apex_login_block() -> None:
+def test_caddyfile_apex_serves_static_title_page() -> None:
     text = _caddyfile()
-    # The bare apex ({$CADDY_DOMAIN...}) is the product entry (login) -> admin-api.
+    # Variant A: the bare apex ({$CADDY_DOMAIN...}) serves a STATIC title page (file_server),
+    # NOT a login form and NOT admin-api. Admin login lives on {tenant}-admin.<domain> only.
     assert "{$CADDY_DOMAIN:confessa.by} {" in text
-    assert "reverse_proxy admin-api:8001" in text
+    assert "root * /srv/landing" in text
+    assert "file_server" in text
+
+
+def test_compose_mounts_apex_landing_dir() -> None:
+    assert "./apps/landing:/srv/landing:ro" in _compose()
+
+
+def test_apex_landing_page_is_static_and_noindex() -> None:
+    landing = (PROJECT_ROOT / "apps" / "landing" / "index.html").read_text(encoding="utf-8")
+    robots = (PROJECT_ROOT / "apps" / "landing" / "robots.txt").read_text(encoding="utf-8")
+    # No login form on the apex title page (no password input, no admin form action).
+    assert "type=\"password\"" not in landing
+    assert "<form" not in landing
+    # Marked noindex and points at the brand/landing site.
+    assert "noindex" in landing
+    assert "odinapi.by" in landing
+    # robots.txt disallows crawling.
+    assert "Disallow: /" in robots
 
 
 def test_caddyfile_has_no_invalid_admin_wildcard() -> None:

@@ -101,6 +101,22 @@ class Settings(BaseSettings):
     # Channels (see core/channels.md)
     telegram_bot_token: str | None = None  # by default ONE shared bot; a separate bot - paid
 
+    # Email channel (vendor-neutral SMTP + STARTTLS; see rag_core.notifications.email).
+    # Backs the widget private-mode magic-link flow. Production relay is Brevo, but any SMTP
+    # server works; boevye creds live ONLY in the server-side /opt/rag/.env (never committed).
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None  # envelope/From address (verified sender/domain in the relay)
+    smtp_from_name: str = "Confessa"
+
+    # Public base URL template for tenant subdomains ({slug}.confessa.by). Used to build the
+    # magic-link absolute URL in the email. `{slug}` is substituted at send time.
+    widget_public_base_url: str = "https://{slug}.confessa.by"
+    # Magic-link one-time token TTL (short-lived, signed via create_session_jwt).
+    widget_magic_link_ttl_seconds: int = 900
+
     # Admin Panel & Session Auth (see core/admin_panel.md)
     admin_host: str = "127.0.0.1"  # in Box mode the port is not published outward
     admin_port: int = 8080
