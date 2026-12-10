@@ -1,0 +1,113 @@
+name: Deploy Cloud
+
+# SaaS-cloud continuous deploy (DEPLOYMENT_CLOUD_PLAN.md §4 / §7, "Variant A": build on the
+# GitHub runners -> push to the private GHCR -> the VPS only PULLs). The heavy ML stack
+# (torch CPU-only, FlagEmbedding/bge-m3, FlashRank, pg-client-17, uvicorn) is baked into the
+# Dockerfile.cloud image, so NOTHING is copied/installed on the server by hand.
+#
+# RELIABILITY (per the review recommendations):
+#   - Runs ONLY after the CI workflow finishes GREEN on `main` (workflow_run + a conclusion gate),
+#     so a red commit (lint/types/tests) never reaches production.
+#   - Tags every image with BOTH `cloud-latest` (floating) AND `cloud-<sha>` (immutable), so prod
+#     always knows exactly which commit is live and a rollback is a one-liner on the VPS
+#     (set CLOUD_IMAGE=ghcr.io/<owner>/<repo>:cloud-<sha> in .env -> `compose pull && up -d`).
+#
+# This is a SEPARATE track from release.yml (the protected BOX image on a `v*` tag) - that one is
+# intentionally left untouched.
+
+on:
+  workflow_run:
+    workflows: ["CI"]        # must match the `name:` of ci.yml
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: true   # only the newest commit gets deployed
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-deploy:
+    name: Build cloud image, push to GHCR, pull on the VPS
+    runs-on: ubuntu-latest
+    # Deploy ONLY when the upstream CI run was successful (green lint/types/tests/security/eval).
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Check out the EXACT commit CI validated (workflow_run does not do this by default).
+      - name: Checkout the validated commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # The admin SPA is gitignored (apps/admin/dist) and Dockerfile.cloud COPYs the prebuilt
+      # bundle, so build it here (mirrors ci.yml / release.yml) - otherwise the Docker build aborts
+      # on a missing build-context path.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build the frontend bundles (apps/*/dist)
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm -r build
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Lowercase owner/repo (GHCR requires lowercase) and the immutable per-commit tag.
+      - name: Compute image refs
+        id: img
+        run: |
+          repo="$(echo '${{ env.IMAGE_NAME }}' | tr '[:upper:]' '[:lower:]')"
+          sha="${{ github.event.workflow_run.head_sha }}"
+          echo "latest=${{ env.REGISTRY }}/${repo}:cloud-latest" >> "$GITHUB_OUTPUT"
+          echo "sha=${{ env.REGISTRY }}/${repo}:cloud-${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & push the cloud image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.cloud
+          push: true
+          tags: |
+            ${{ steps.img.outputs.latest }}
+            ${{ steps.img.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Pull the freshly built, immutable image on the VPS and recreate the containers. The VPS
+      # never builds: the heavy ML stack is already inside the image. `.env` and the hfcache/backups
+      # volumes stay untouched between deploys (secrets/config/model cache are preserved).
+      - name: Deploy over SSH (pull & up -d on the VPS)
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd /opt/rag
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            # Pin the exact commit for this deploy (overrides .env for this shell only); prod thus
+            # runs the immutable cloud-<sha> image, not the floating cloud-latest.
+            export CLOUD_IMAGE="${{ steps.img.outputs.sha }}"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d
+            docker image prune -f

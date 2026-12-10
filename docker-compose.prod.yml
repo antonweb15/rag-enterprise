@@ -18,12 +18,18 @@
 # Bring up:
 #   cp .env.example .env   # fill POSTGRES_DSN/POSTGRES_APP_DSN/JWT_SECRET/S3_*/LANGFUSE_*/CADDY_DOMAIN
 #   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Automated deploy (.github/workflows/deploy-cloud.yml, Variant A): the cloud image is built on
+# GitHub runners and pushed to GHCR; the VPS only PULLs it. Pin which image runs via CLOUD_IMAGE
+# (defaults to the floating `cloud-latest`); the deploy pins the exact commit as
+# ghcr.io/<owner>/<repo>:cloud-<sha>. Roll back by setting CLOUD_IMAGE to a previous cloud-<sha>
+# tag in .env and running `docker compose -f docker-compose.prod.yml pull && up -d`.
 
 x-cloud-image: &cloud-image
-  build:
-    context: .
-    dockerfile: Dockerfile.cloud
-  image: rag-core-cloud:local
+  # Pre-built image pulled from GHCR (no `build:` here - the VPS never builds the heavy ML stack).
+  # The shell env (set by the deploy job to cloud-<sha>) overrides the .env value for the exact
+  # commit; a manual run without it falls back to .env / the floating cloud-latest tag.
+  image: ${CLOUD_IMAGE:-ghcr.io/antonweb15/rag-enterprise:cloud-latest}
   env_file: .env
   restart: unless-stopped
 
