@@ -5,6 +5,13 @@ name: Deploy Cloud
 # (torch CPU-only, FlagEmbedding/bge-m3, FlashRank, pg-client-17, uvicorn) is baked into the
 # Dockerfile.cloud image, so NOTHING is copied/installed on the server by hand.
 #
+# TWO kinds of artifacts travel on every deploy, and BOTH must be shipped or prod drifts:
+#   1. the application (Python/ML/SPA) -> baked into the GHCR image, delivered by `compose pull`;
+#   2. the DISK-MOUNTED infra files (docker-compose.prod.yml, Caddyfile, apps/landing) -> NOT in the
+#      image (Caddy bind-mounts them from /opt/rag), so they are scp-synced here before `up -d`.
+# Forgetting (2) is what left the apex landing page stale even though the image updated - the scp
+# step below closes that gap so reverse-proxy / landing / compose edits always reach the server.
+#
 # RELIABILITY (per the review recommendations):
 #   - Runs ONLY after the CI workflow finishes GREEN on `main` (workflow_run + a conclusion gate),
 #     so a red commit (lint/types/tests) never reaches production.
@@ -92,9 +99,32 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Sync the DISK-MOUNTED deploy artifacts to the VPS BEFORE `up -d`. These files are NOT part
+      # of the GHCR image - Caddy bind-mounts them from /opt/rag (see docker-compose.prod.yml:
+      # ./Caddyfile:/etc/caddy/Caddyfile, ./apps/landing:/srv/landing), and docker-compose.prod.yml
+      # itself defines the stack. Without this step edits to the reverse proxy / apex landing page /
+      # compose topology would NEVER reach prod (the image pull alone does not carry them), which is
+      # exactly why the apex title page previously did not appear. `.env` is deliberately NOT copied
+      # (it is gitignored and lives only on the server); the hfcache/backups volumes are untouched.
+      - name: Sync disk-mounted infra files to the VPS (Caddyfile, landing, compose)
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          # Paths are preserved relative to the repo root, so they land as /opt/rag/<path>.
+          source: |
+            docker-compose.prod.yml
+            Caddyfile
+            apps/landing
+          target: /opt/rag
+          overwrite: true
+
       # Pull the freshly built, immutable image on the VPS and recreate the containers. The VPS
       # never builds: the heavy ML stack is already inside the image. `.env` and the hfcache/backups
-      # volumes stay untouched between deploys (secrets/config/model cache are preserved).
+      # volumes stay untouched between deploys (secrets/config/model cache are preserved). Caddy is
+      # force-recreated so the freshly synced Caddyfile / apps/landing are actually re-read (a plain
+      # `up -d` would leave an unchanged-config container running with the stale bind-mount view).
       - name: Deploy over SSH (pull & up -d on the VPS)
         uses: appleboy/ssh-action@v1
         with:
@@ -110,4 +140,7 @@ jobs:
             export CLOUD_IMAGE="${{ steps.img.outputs.sha }}"
             docker compose -f docker-compose.prod.yml pull
             docker compose -f docker-compose.prod.yml up -d
+            # Re-read the just-synced Caddyfile / apps/landing bind-mounts (an unchanged caddy
+            # service is otherwise left running with the stale config view).
+            docker compose -f docker-compose.prod.yml up -d --force-recreate caddy
             docker image prune -f

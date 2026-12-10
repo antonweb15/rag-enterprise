@@ -15,11 +15,13 @@ These tests never start Caddy/Docker and always run in CI.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CADDYFILE = PROJECT_ROOT / "Caddyfile"
 COMPOSE_PROD = PROJECT_ROOT / "docker-compose.prod.yml"
+DEPLOY_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "deploy-cloud.yml"
 
 
 def _caddyfile() -> str:
@@ -28,6 +30,10 @@ def _caddyfile() -> str:
 
 def _compose() -> str:
     return COMPOSE_PROD.read_text(encoding="utf-8")
+
+
+def _deploy_workflow() -> str:
+    return DEPLOY_WORKFLOW.read_text(encoding="utf-8")
 
 
 def test_caddyfile_apex_serves_static_title_page() -> None:
@@ -91,3 +97,50 @@ def test_compose_wires_caddy_domain_and_acme_email() -> None:
     text = _compose()
     assert "CADDY_DOMAIN: ${CADDY_DOMAIN:-confessa.by}" in text
     assert "CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-admin@confessa.by}" in text
+
+
+# --- Auto-deploy completeness guards ------------------------------------------------------------
+# The cloud image (compose `pull`) carries the application, but files BIND-MOUNTED from the host
+# (Caddyfile, apps/landing, the compose file itself) are NOT in the image. The deploy workflow must
+# scp-sync them to the VPS, otherwise reverse-proxy / landing / topology edits never reach prod
+# (this is exactly the regression where the apex landing page stayed stale). These static guards
+# fail CI the moment a disk-mounted artifact stops being deployed - so the gap cannot reopen.
+
+# Host-side bind-mount sources are not required to travel with the image because they are not
+# persistent data volumes but server-managed state (secrets / caches); everything else MUST be
+# synced by the deploy workflow.
+_DEPLOY_EXEMPT_MOUNTS = frozenset({".env"})
+
+
+def _compose_host_bind_mounts() -> set[str]:
+    """Relative host paths bind-mounted into containers (``- ./path:/in/container[:ro]``)."""
+    return {m.group(1) for m in re.finditer(r"-\s*\./([^:\s]+):", _compose())}
+
+
+def test_deploy_workflow_runs_after_green_ci() -> None:
+    text = _deploy_workflow()
+    # Deploy is gated on a GREEN CI run so a broken commit never reaches prod.
+    assert 'workflows: ["CI"]' in text
+    assert "github.event.workflow_run.conclusion == 'success'" in text
+
+
+def test_deploy_workflow_syncs_all_disk_mounted_infra_files() -> None:
+    text = _deploy_workflow()
+    # The compose file itself defines the stack and is bind-referenced on the VPS -> must be synced.
+    assert "docker-compose.prod.yml" in text
+    # EVERY host bind-mount declared in compose must be shipped by the deploy's scp step; a new
+    # mount added without wiring it into the deploy will fail here (prevents silent prod drift).
+    synced = text
+    for host_path in _compose_host_bind_mounts():
+        if host_path in _DEPLOY_EXEMPT_MOUNTS:
+            continue
+        assert host_path in synced, (
+            f"compose bind-mounts './{host_path}' but deploy-cloud.yml does not sync it to the VPS; "
+            "add it to the scp `source:` list or the change will never reach production."
+        )
+
+
+def test_deploy_workflow_force_recreates_caddy_to_reload_config() -> None:
+    # A plain `up -d` leaves an unchanged caddy container running with the stale bind-mount view;
+    # force-recreating it makes the freshly synced Caddyfile / landing take effect.
+    assert "--force-recreate caddy" in _deploy_workflow()
