@@ -702,7 +702,7 @@ class AdminSPA {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
         <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
-          Недостаточно прав для доступа к настройкам виджета.
+          Insufficient permissions to access widget settings.
         </div>
       `;
       return;
@@ -711,7 +711,7 @@ class AdminSPA {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
         <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
-          Не удалось загрузить настройки виджета (HTTP ${res.status}).
+          Failed to load widget settings (HTTP ${res.status}).
         </div>
       `;
       return;
@@ -745,30 +745,30 @@ class AdminSPA {
         <div style="margin-bottom: 20px;">
           <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer;">
             <input type="checkbox" id="widget-enabled" ${enabled ? "checked" : ""} />
-            Включить встраиваемый сниппет (/widget/v1.js)
+            Enable embeddable snippet (/widget/v1.js)
           </label>
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Режим чат-страницы</label>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Chat page mode</label>
           <select id="widget-mode" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;">
-            <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Отключена</option>
-            <option value="public" ${mode === "public" ? "selected" : ""}>Публичная (доступна всем)</option>
-            <option value="private" ${mode === "private" ? "selected" : ""}>Приватная (по allowlist / magic-link)</option>
+            <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Disabled</option>
+            <option value="public" ${mode === "public" ? "selected" : ""}>Public (available to everyone)</option>
+            <option value="private" ${mode === "private" ? "selected" : ""}>Private (allowlist / magic-link)</option>
           </select>
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Разрешённые email (по одному в строке)</label>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Allowed emails (one per line)</label>
           <textarea id="widget-emails" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(emails)}</textarea>
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Разрешённые домены (по одному в строке)</label>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Allowed domains (one per line)</label>
           <textarea id="widget-domains" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(domains)}</textarea>
         </div>
 
-        <button id="widget-save-btn" style="padding: 10px 20px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Сохранить</button>
+        <button id="widget-save-btn" style="padding: 10px 20px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Save</button>
         <div id="widget-msg" style="margin-top: 12px; font-size: 13px;"></div>
       </div>
     `;
@@ -787,7 +787,7 @@ class AdminSPA {
     const msg = document.getElementById("widget-msg")!;
     saveBtn.onclick = async () => {
       msg.style.color = "#94a3b8";
-      msg.textContent = "Сохранение…";
+      msg.textContent = "Saving…";
       const payload: WidgetSettings = {
         widget_snippet_enabled: (document.getElementById("widget-enabled") as HTMLInputElement).checked,
         widget_page_mode: modeSelect.value as WidgetSettings["widget_page_mode"],
@@ -805,9 +805,9 @@ class AdminSPA {
           this.renderWidgetForm(container, updated);
           const newMsg = document.getElementById("widget-msg")!;
           newMsg.style.color = "#10b981";
-          newMsg.textContent = "Настройки сохранены.";
+          newMsg.textContent = "Settings saved.";
         } else {
-          let errText = `Ошибка сохранения (HTTP ${saveRes.status}).`;
+          let errText = `Failed to save (HTTP ${saveRes.status}).`;
           try {
             const err = await saveRes.json();
             if (err && err.error) errText = err.error;
@@ -817,7 +817,7 @@ class AdminSPA {
         }
       } catch {
         msg.style.color = "#ef4444";
-        msg.textContent = "Ошибка сети при сохранении.";
+        msg.textContent = "Network error while saving.";
       }
     };
   }
