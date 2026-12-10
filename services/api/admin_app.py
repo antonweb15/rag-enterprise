@@ -363,14 +363,18 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             if method == "GET":
                 current = self._get_widget_settings(user.tenant_id)
-                await self._send_json(send, current.model_dump(mode="json"))
+                payload = self._widget_settings_payload(user.tenant_id, current)
+                await self._send_json(send, payload)
                 return
             if method in ("PUT", "POST"):
                 self._verify_csrf(method, headers, token)
                 body = await self._read_json(receive)
                 req_ws = WidgetAddressingSettings.model_validate(body)
                 saved = self._update_widget_settings(user.tenant_id, req_ws)
-                await self._send_json(send, saved.model_dump(mode="json"))
+                # Echo the read-only slug/page_url/snippet_code too, so the admin UI keeps
+                # the snippet and page link visible after a save without a second GET.
+                payload = self._widget_settings_payload(user.tenant_id, saved)
+                await self._send_json(send, payload)
                 return
 
         # Admin Users CRUD (§4, §13) - ADMIN role required
@@ -893,6 +897,28 @@ class AdminAPIApp:
         with self.session_factory() as session:
             row = session.execute(select(orm.Tenant.slug).where(orm.Tenant.id == tenant_id)).first()
         return str(row[0]) if row is not None else None
+
+    def _widget_settings_payload(
+        self, tenant_id: UUID | None, settings: WidgetAddressingSettings
+    ) -> dict[str, Any]:
+        """Serializes widget settings plus the read-only slug/page_url/snippet_code.
+
+        The three extra fields are informational (ignored on PUT); returning them from both
+        GET and PUT keeps the admin "Widget" section (snippet + page link) stable after a save.
+        """
+        payload = settings.model_dump(mode="json")
+        slug = self._tenant_slug_by_id(tenant_id) if tenant_id else None
+        page_url = ""
+        snippet_code = ""
+        if slug:
+            page_url = self.settings.widget_public_base_url.format(slug=slug).rstrip("/")
+            snippet_code = (
+                f'<script src="{page_url}/widget/v1.js" ' f'data-tenant-slug="{slug}"></script>'
+            )
+        payload["slug"] = slug
+        payload["page_url"] = page_url
+        payload["snippet_code"] = snippet_code
+        return payload
 
     def _get_widget_settings(self, tenant_id: UUID | None) -> WidgetAddressingSettings:
         """Reads the tenant's widget addressing settings (admin panel "Widget" section)."""

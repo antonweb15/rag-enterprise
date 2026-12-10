@@ -45,6 +45,7 @@ class RagWidgetElement extends HTMLElement {
   private sessionToken: string | null = null;
   private config: WidgetConfig | null = null;
   private isOpen: boolean = false;
+  private autoOpen: boolean = false;
   private messagesContainer!: HTMLElement;
   private inputField!: HTMLInputElement;
 
@@ -61,6 +62,10 @@ class RagWidgetElement extends HTMLElement {
 
     this.slug = this.getAttribute("data-tenant-slug") || scriptSlug || "";
     this.isBoxMode = (this.getAttribute("data-mode") || scriptMode) === "box";
+    // Self-hosted chat page bootstrap: a pre-minted session token (post-magic-link / public page)
+    // lets the widget skip the anonymous handshake, and data-open opens the window immediately.
+    this.sessionToken = this.getAttribute("data-session-token") || null;
+    this.autoOpen = this.getAttribute("data-open") === "true";
 
     this.hostOrigin = window.location.origin;
     const rawApiUrl = this.getAttribute("data-api-url") || scriptApiUrl || this.hostOrigin;
@@ -347,6 +352,12 @@ class RagWidgetElement extends HTMLElement {
         this.handleSendMessage();
       }
     });
+
+    // Self-hosted chat page: open the window on load instead of showing just the launcher.
+    if (this.autoOpen) {
+      this.isOpen = true;
+      windowEl.classList.add("open");
+    }
   }
 
   private async initSession(): Promise<void> {
@@ -365,6 +376,12 @@ class RagWidgetElement extends HTMLElement {
         }
 
         this.applyBranding();
+      }
+
+      // A pre-minted token (self-hosted chat page / post-magic-link) already authorises the
+      // session, so the anonymous handshake - refused for private chat pages - is skipped.
+      if (this.sessionToken) {
+        return;
       }
 
       // 2. Handshake session token

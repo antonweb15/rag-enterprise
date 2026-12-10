@@ -113,13 +113,20 @@ def _render_magic_link_form(slug: str) -> str:
 
 
 def _render_chat_page(slug: str, session_token: str | None) -> str:
-    """Full-screen chat page (public or post-magic-link); session token injected when present."""
-    safe_slug = html_escape(slug)
-    token_js = f'"{html_escape(session_token)}"' if session_token else "null"
+    """Full-screen chat page (public or post-magic-link); session token injected when present.
+
+    Mounts the real ``<rag-widget>`` web component and loads the embed bundle from
+    ``/widget/v1.js`` (served off the tenant subdomain). A ``data-session-token`` is injected
+    for the post-magic-link flow so the widget skips the anonymous handshake (which is refused
+    for ``private`` chat pages) and talks to the chat stream with the minted session straight away.
+    """
+    safe_slug = html_escape(slug, quote=True)
+    token_attr = (
+        f' data-session-token="{html_escape(session_token, quote=True)}"' if session_token else ""
+    )
     body = (
-        '<div class="card"><h1>Chat</h1>'
-        f"<p>The widget is ready ({safe_slug}).</p></div>"
-        f'<script>window.__RAG_WIDGET__={{slug:"{safe_slug}",sessionToken:{token_js}}};</script>'
+        f'<rag-widget data-tenant-slug="{safe_slug}" data-open="true"{token_attr}></rag-widget>'
+        '<script src="/widget/v1.js"></script>'
     )
     return _page_shell("Chat", body)
 
@@ -300,8 +307,19 @@ class WidgetAPIApp:
                 await self._send_json(send, 403, {"error": "Widget is not activated"})
                 return
             # Strict Origin allowlist validation without wildcards.
+            # The self-hosted public chat page at `https://{slug}.confessa.by/` issues this
+            # handshake from its own subdomain, which is never stored in `allowed_origins`
+            # (that list is reserved for third-party embed sites). Trust the tenant's own
+            # public base URL for the `public` page so the on-page chat is not refused with 403.
+            allowed_origins = list(tenant.allowed_origins)
+            if tenant.widget_page_mode == "public":
+                self_origin = self.settings.widget_public_base_url.format(
+                    slug=tenant.slug
+                ).rstrip("/")
+                if self_origin not in allowed_origins:
+                    allowed_origins.append(self_origin)
             origin = headers.get("origin")
-            if not validate_origin(origin, tenant.allowed_origins):
+            if not validate_origin(origin, allowed_origins):
                 logger.warning(
                     "Rejected widget handshake for tenant '%s' with disallowed Origin '%s'",
                     req.slug,
@@ -761,9 +779,19 @@ class WidgetAPIApp:
     async def _handle_static_widget_js(
         self, send: Callable[[dict[str, Any]], Any], headers: dict[str, str]
     ) -> None:
-        """Serves the widget embed script bundle, ONLY when the tenant's snippet is enabled."""
+        """Serves the widget embed script bundle.
+
+        Served when the tenant enables the embeddable snippet OR exposes a chat page
+        (``public``/``private``) - the self-hosted chat page at ``https://{slug}.confessa.by/``
+        loads the same bundle via ``<script src="/widget/v1.js">``.
+        """
         tenant = await self._resolve_tenant_from_host(headers)
-        if tenant is None or not tenant.is_active or not tenant.widget_snippet_enabled:
+        page_active = tenant is not None and tenant.widget_page_mode in ("public", "private")
+        if (
+            tenant is None
+            or not tenant.is_active
+            or not (tenant.widget_snippet_enabled or page_active)
+        ):
             await self._send_json(send, 403, {"error": "Widget snippet is not enabled"})
             return
         dist_path = Path(__file__).resolve().parent.parent.parent / "apps" / "widget" / "dist"

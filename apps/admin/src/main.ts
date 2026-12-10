@@ -133,6 +133,11 @@ interface WidgetSettings {
   widget_page_mode: "disabled" | "public" | "private";
   widget_allowed_emails: string[];
   widget_allowed_domains: string[];
+  // Read-only fields returned by GET (ignored by PUT): tenant slug, the public chat page URL
+  // and a ready-to-paste embed snippet for the "Snippet" sub-section.
+  slug?: string | null;
+  page_url?: string;
+  snippet_code?: string;
 }
 
 type TabName = "dashboard" | "files" | "chunks" | "access" | "license" | "audit" | "playground" | "widget";
@@ -868,21 +873,50 @@ class AdminSPA {
     const emails = (settings.widget_allowed_emails || []).join("\n");
     const domains = (settings.widget_allowed_domains || []).join("\n");
     const privateDisabled = mode === "private" ? "" : "disabled";
+    const slug = settings.slug || "";
+    const pageUrl = settings.page_url || (slug ? `https://${slug}.confessa.by` : "");
+    const snippetCode =
+      settings.snippet_code ||
+      (slug ? `<script src="${pageUrl}/widget/v1.js" data-tenant-slug="${slug}"></script>` : "");
+
+    const sectionStyle =
+      "background: #1e293b; padding: 24px; border-radius: 8px; border: 1px solid #334155; max-width: 640px; margin-bottom: 20px;";
+    const copyBtnStyle =
+      "padding: 8px 14px; background: #334155; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px;";
 
     container.innerHTML = `
       <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
-      <div style="background: #1e293b; padding: 24px; border-radius: 8px; border: 1px solid #334155; max-width: 640px;">
+
+      <div style="${sectionStyle}">
+        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: #e2e8f0;">Site snippet</h3>
         <div style="margin-bottom: 20px;">
           <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer;">
             <input type="checkbox" id="widget-enabled" ${enabled ? "checked" : ""} />
             Enable embeddable snippet (/widget/v1.js)
           </label>
         </div>
+        <div>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Embed code (paste into your site)</label>
+          <textarea id="widget-snippet-code" readonly style="width: 100%; box-sizing: border-box; height: 72px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #93c5fd; font-family: monospace; font-size: 13px;">${escapeHtml(snippetCode)}</textarea>
+          <button id="widget-copy-snippet" style="margin-top: 8px; ${copyBtnStyle}" ${snippetCode ? "" : "disabled"}>Copy snippet</button>
+        </div>
+      </div>
+
+      <div style="${sectionStyle}">
+        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: #e2e8f0;">Chat page</h3>
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Page URL</label>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <input id="widget-page-url" readonly value="${escapeHtml(pageUrl)}" style="flex: 1; box-sizing: border-box; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #93c5fd; font-family: monospace; font-size: 13px;" />
+            <a id="widget-open-page" href="${escapeHtml(pageUrl)}" target="_blank" rel="noopener" style="padding: 8px 14px; background: #2563eb; color: #fff; border-radius: 6px; font-weight: 600; font-size: 13px; text-decoration: none; ${pageUrl ? "" : "pointer-events: none; opacity: 0.5;"}">Open</a>
+            <button id="widget-copy-url" style="${copyBtnStyle}" ${pageUrl ? "" : "disabled"}>Copy</button>
+          </div>
+        </div>
 
         <div style="margin-bottom: 20px;">
           <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Chat page mode</label>
           <select id="widget-mode" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;">
-            <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Disabled</option>
+            <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Disabled (hidden)</option>
             <option value="public" ${mode === "public" ? "selected" : ""}>Public (available to everyone)</option>
             <option value="private" ${mode === "private" ? "selected" : ""}>Private (allowlist / magic-link)</option>
           </select>
@@ -894,10 +928,12 @@ class AdminSPA {
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Allowed domains (one per line)</label>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Allowed email domains (magic-link, one per line)</label>
           <textarea id="widget-domains" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(domains)}</textarea>
         </div>
+      </div>
 
+      <div style="max-width: 640px;">
         <button id="widget-save-btn" style="padding: 10px 20px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Save</button>
         <div id="widget-msg" style="margin-top: 12px; font-size: 13px;"></div>
       </div>
@@ -912,6 +948,23 @@ class AdminSPA {
       emailsEl.disabled = !isPrivate;
       domainsEl.disabled = !isPrivate;
     };
+
+    const copySnippetBtn = document.getElementById("widget-copy-snippet") as HTMLButtonElement | null;
+    if (copySnippetBtn) {
+      copySnippetBtn.onclick = async () => {
+        await this.copyToClipboard(snippetCode);
+        copySnippetBtn.textContent = "Copied!";
+        setTimeout(() => (copySnippetBtn.textContent = "Copy snippet"), 1500);
+      };
+    }
+    const copyUrlBtn = document.getElementById("widget-copy-url") as HTMLButtonElement | null;
+    if (copyUrlBtn) {
+      copyUrlBtn.onclick = async () => {
+        await this.copyToClipboard(pageUrl);
+        copyUrlBtn.textContent = "Copied!";
+        setTimeout(() => (copyUrlBtn.textContent = "Copy"), 1500);
+      };
+    }
 
     const saveBtn = document.getElementById("widget-save-btn") as HTMLButtonElement;
     const msg = document.getElementById("widget-msg")!;
@@ -932,7 +985,14 @@ class AdminSPA {
         });
         if (saveRes.ok) {
           const updated: WidgetSettings = await saveRes.json();
-          this.renderWidgetForm(container, updated);
+          // The PUT response echoes only the editable fields; carry the read-only
+          // slug/page_url/snippet_code forward so the snippet and link stay visible.
+          this.renderWidgetForm(container, {
+            ...updated,
+            slug: updated.slug ?? settings.slug,
+            page_url: updated.page_url ?? settings.page_url,
+            snippet_code: updated.snippet_code ?? settings.snippet_code,
+          });
           const newMsg = document.getElementById("widget-msg")!;
           newMsg.style.color = "#10b981";
           newMsg.textContent = "Settings saved.";
@@ -950,6 +1010,25 @@ class AdminSPA {
         msg.textContent = "Network error while saving.";
       }
     };
+  }
+
+  private async copyToClipboard(text: string): Promise<void> {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback for insecure contexts / older browsers.
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {}
+      document.body.removeChild(ta);
+    }
   }
 
   private parseList(raw: string): string[] {

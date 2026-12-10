@@ -798,7 +798,9 @@ async def test_widget_page_renders_per_mode() -> None:
     app.register_tenant(public)
     status, _, data = await _call_widget(app, "GET", "/", headers={"host": "pub.confessa.by"})
     assert status == 200
-    assert "__RAG_WIDGET__" in data.decode("utf-8")
+    html = data.decode("utf-8")
+    assert "<rag-widget" in html
+    assert "/widget/v1.js" in html
 
     # private
     app = WidgetAPIApp(settings=settings)
@@ -809,6 +811,59 @@ async def test_widget_page_renders_per_mode() -> None:
     )
     assert status == 200
     assert "email" in data.decode("utf-8").lower()
+
+
+# --- 17b. Public chat page handshake trusts its own subdomain Origin ---
+@pytest.mark.asyncio
+async def test_public_page_handshake_trusts_self_origin() -> None:
+    """Anonymous handshake from the tenant's own public page succeeds without allowed_origins.
+
+    The self-hosted chat page at ``https://{slug}.confessa.by/`` issues the anonymous
+    session request from its own subdomain, which is never stored in ``allowed_origins``.
+    The public page must trust that self-origin, while foreign origins stay rejected and the
+    bundle is served for the public page.
+    """
+    from rag_core.contracts.settings import Settings
+
+    settings = Settings(jwt_secret="a" * 40)
+    app = WidgetAPIApp(settings=settings)
+    # Public tenant with an EMPTY allowed_origins list (self-origin not configured by hand).
+    public = TenantContext(
+        tenant_id=uuid4(),
+        slug="pub",
+        name="Pub",
+        widget_page_mode="public",
+        allowed_origins=[],
+    )
+    app.register_tenant(public)
+
+    host = {"host": "pub.confessa.by"}
+
+    # Self-origin -> 200 (trusted automatically for the public chat page).
+    status, _, data = await _call_widget(
+        app,
+        "POST",
+        "/api/v1/widget/session",
+        body={"slug": "pub", "auth_mode": "anonymous"},
+        headers={**host, "origin": "https://pub.confessa.by"},
+    )
+    assert status == 200
+    assert json.loads(data)["session_token"]
+
+    # A foreign origin is still rejected (self-trust does not open the allowlist to everyone).
+    status, _, _ = await _call_widget(
+        app,
+        "POST",
+        "/api/v1/widget/session",
+        body={"slug": "pub", "auth_mode": "anonymous"},
+        headers={**host, "origin": "https://evil.com"},
+    )
+    assert status == 403
+
+    # The embed bundle is served for a public page even without the snippet toggle.
+    status, hdrs, _ = await _call_widget(app, "GET", "/widget/v1.js", headers=host)
+    assert status == 200
+    assert "javascript" in hdrs["content-type"]
 
 
 # --- 18. Magic-link request/verify end to end (SMTP mocked) ---
@@ -851,7 +906,9 @@ async def test_magic_link_request_and_verify(monkeypatch: pytest.MonkeyPatch) ->
         app, "GET", "/api/v1/widget/magic-link/verify", query_string=f"token={token}", headers=host
     )
     assert status == 200
-    assert "__RAG_WIDGET__" in data.decode("utf-8")
+    verify_html = data.decode("utf-8")
+    assert "<rag-widget" in verify_html
+    assert "data-session-token=" in verify_html
 
     # Disallowed email -> SAME neutral response, but NO email sent (no oracle).
     sent.clear()
