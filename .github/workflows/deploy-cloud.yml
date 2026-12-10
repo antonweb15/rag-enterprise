@@ -113,10 +113,10 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           # Paths are preserved relative to the repo root, so they land as /opt/rag/<path>.
-          source: |
-            docker-compose.prod.yml
-            Caddyfile
-            apps/landing
+          # NOTE: drone-scp expects a COMMA-SEPARATED list here. A YAML `|` block (newline-separated)
+          # makes it tar a single bogus path -> "tar: empty archive" / the step fails in ~45s and the
+          # SSH deploy below never runs. Keep these comma-separated on one line.
+          source: "docker-compose.prod.yml,Caddyfile,apps/landing"
           target: /opt/rag
           overwrite: true
 
