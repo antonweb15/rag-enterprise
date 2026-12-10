@@ -230,6 +230,39 @@ class AdminAPIApp:
         if not session_csrf or not hmac.compare_digest(header_csrf, session_csrf):
             raise CSRFError("Invalid CSRF token")
 
+    def _build_session_cookie(self, token: str) -> str:
+        """Builds the Set-Cookie value for the admin session JWT.
+
+        Centralised so login and the rolling-session refresh (/auth/me) always emit identical
+        cookie attributes (Path/Max-Age/HttpOnly/SameSite/Domain/Secure).
+        """
+        cookie_val = (
+            f"{self.settings.session_cookie_name}={token}; "
+            f"Path=/api/v1; "
+            f"Max-Age={self.settings.session_ttl_seconds}; "
+            f"HttpOnly; "
+            f"SameSite={self.settings.session_cookie_samesite.capitalize()}"
+        )
+        if self.settings.session_cookie_domain:
+            cookie_val += f"; Domain={self.settings.session_cookie_domain}"
+        if self.settings.session_cookie_secure:
+            cookie_val += "; Secure"
+        return cookie_val
+
+    def _ensure_csrf_token(self, session_token: str) -> str:
+        """Returns the CSRF token bound to a session, re-issuing it if missing.
+
+        The CSRF store is in-memory and is wiped on every process restart/redeploy; without this
+        re-issue a still-valid session cookie would keep failing CSRF on state-changing requests.
+        """
+        csrf_token = self._csrf_store.get(session_token)
+        if not csrf_token:
+            csrf_token = generate_csrf_token()
+            if len(self._csrf_store) > 10000:
+                self._csrf_store.clear()
+            self._csrf_store[session_token] = csrf_token
+        return csrf_token
+
     # -------------------------------------------------------------------------
     # Routing dispatcher
     # -------------------------------------------------------------------------
@@ -260,8 +293,25 @@ class AdminAPIApp:
             return
 
         if method == "GET" and path == "/api/v1/admin/auth/me":
-            user, _ = await self._authenticate_request(headers, require_mfa=False)
-            await self._send_json(send, user.model_dump(mode="json"))
+            user, token = await self._authenticate_request(headers, require_mfa=False)
+            # SPA expects {user, csrf_token}; also re-issue CSRF (lost on restart) and refresh the
+            # cookie Max-Age so active usage keeps the session alive (rolling session).
+            csrf_token = self._ensure_csrf_token(token)
+            cookie_header = self._build_session_cookie(token)
+            mfa_required = (
+                user.role == AdminRole.ADMIN
+                and self.settings.totp_required_for_admin
+                and not user.totp_enabled
+            )
+            await self._send_json(
+                send,
+                {
+                    "user": user.model_dump(mode="json"),
+                    "csrf_token": csrf_token,
+                    "mfa_required": mfa_required,
+                },
+                headers=[(b"set-cookie", cookie_header.encode("ascii"))],
+            )
             return
 
         if method == "POST" and path == "/api/v1/admin/auth/2fa/setup":
@@ -1049,22 +1099,11 @@ class AdminAPIApp:
             user_agent=user_agent,
         )
 
-        cookie_name = self.settings.session_cookie_name
-        cookie_val = (
-            f"{cookie_name}={token}; "
-            f"Path=/api/v1; "
-            f"Max-Age={self.settings.session_ttl_seconds}; "
-            f"HttpOnly; "
-            f"SameSite={self.settings.session_cookie_samesite.capitalize()}"
-        )
-        if self.settings.session_cookie_domain:
-            # Domain-wide cookie (e.g. `.confessa.by`) so the apex login session is valid on every
-            # tenant subdomain; without it the cookie is host-only and the SaaS apex login breaks.
-            cookie_val += f"; Domain={self.settings.session_cookie_domain}"
-        if self.settings.session_cookie_secure:
-            cookie_val += "; Secure"
+        cookie_val = self._build_session_cookie(token)
 
-        response_obj = AdminLoginResponse(user=user_read, csrf_token=csrf_token)
+        response_obj = AdminLoginResponse(
+            user=user_read, csrf_token=csrf_token, mfa_required=not mfa_verified
+        )
         payload_bytes = json.dumps(response_obj.model_dump(mode="json")).encode("utf-8")
 
         await send(

@@ -151,6 +151,9 @@ class AdminSPA {
   private groups: GroupItem[] = [];
   private collections: CollectionItem[] = [];
   private sseSource: EventSource | null = null;
+  // True when the current session is MFA-limited: the admin must still enrol 2FA before the
+  // panel unlocks protected endpoints. Drives the dedicated enrolment screen.
+  private mfaRequired: boolean = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -180,7 +183,10 @@ class AdminSPA {
         const data = await res.json();
         this.currentUser = data.user;
         this.csrfToken = data.csrf_token || "";
-        this.initSSE();
+        this.mfaRequired = data.mfa_required === true;
+        if (!this.mfaRequired) {
+          this.initSSE();
+        }
       } else {
         this.currentUser = null;
       }
@@ -230,10 +236,17 @@ class AdminSPA {
       this.renderLogin();
       return;
     }
+    if (this.mfaRequired) {
+      this.renderTwoFactorSetup();
+      return;
+    }
     this.renderApp();
   }
 
   private renderLogin(): void {
+    // Pre-fill only the last used email (never the password) so the browser password manager can
+    // still offer saved credentials; the field stays empty on first use.
+    const lastEmail = localStorage.getItem("last_admin_email") || "";
     this.root.innerHTML = `
       <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; font-family: -apple-system, sans-serif; color: #f8fafc;">
         <div style="background: #1e293b; padding: 32px; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5); border: 1px solid #334155;">
@@ -242,15 +255,16 @@ class AdminSPA {
           <form id="login-form">
             <div style="margin-bottom: 16px;">
               <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Email</label>
-              <input type="email" id="login-email" required value="admin@enterprise.rag" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <input type="email" id="login-email" name="email" autocomplete="username" required placeholder="admin@example.com" value="${escapeHtml(lastEmail)}" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
             </div>
             <div style="margin-bottom: 16px;">
               <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Password</label>
-              <input type="password" id="login-password" required value="adminpassword" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <input type="password" id="login-password" name="password" autocomplete="current-password" required style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
             </div>
             <div style="margin-bottom: 24px;">
-              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">TOTP 2FA Code (Optional)</label>
-              <input type="text" id="login-totp" placeholder="6-digit code" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">2FA Code (if enabled)</label>
+              <input type="text" id="login-totp" name="one-time-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="6-digit code from your authenticator app" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <div style="color: #64748b; font-size: 12px; margin-top: 6px;">Leave empty if you have not enabled two-factor authentication yet.</div>
             </div>
             <button type="submit" style="width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Sign In</button>
             <div id="login-error" style="color: #ef4444; font-size: 13px; margin-top: 12px; text-align: center;"></div>
@@ -278,7 +292,14 @@ class AdminSPA {
           const data = await res.json();
           this.currentUser = data.user;
           this.csrfToken = data.csrf_token || "";
-          this.initSSE();
+          this.mfaRequired = data.mfa_required === true;
+          // Remember the email for next time (password is never stored).
+          try {
+            localStorage.setItem("last_admin_email", email);
+          } catch {}
+          if (!this.mfaRequired) {
+            this.initSSE();
+          }
           this.render();
         } else {
           const err = await res.json();
@@ -286,6 +307,115 @@ class AdminSPA {
         }
       } catch {
         errBox.textContent = "Network error during login";
+      }
+    };
+  }
+
+  private renderTwoFactorSetup(): void {
+    this.root.innerHTML = `
+      <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; font-family: -apple-system, sans-serif; color: #f8fafc;">
+        <div style="background: #1e293b; padding: 32px; border-radius: 12px; width: 100%; max-width: 440px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5); border: 1px solid #334155;">
+          <h2 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; text-align: center;">Enable Two-Factor Authentication</h2>
+          <p style="margin: 0 0 20px 0; color: #94a3b8; font-size: 13px; text-align: center;">
+            Your account requires 2FA. Scan the key with an authenticator app (Google Authenticator, 1Password, Authy), then enter the 6-digit code to finish.
+          </p>
+          <div id="2fa-body" style="color: #94a3b8; text-align: center;">Loading…</div>
+          <button id="2fa-logout" style="margin-top: 20px; width: 100%; padding: 8px; background: #334155; color: #cbd5e1; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;">Back to login</button>
+        </div>
+      </div>
+    `;
+
+    const logoutBtn = document.getElementById("2fa-logout")!;
+    logoutBtn.onclick = async () => {
+      try {
+        await this.apiRequest("/api/v1/admin/auth/logout", { method: "POST" });
+      } catch {}
+      this.currentUser = null;
+      this.mfaRequired = false;
+      this.render();
+    };
+
+    void this.loadTwoFactorSetup();
+  }
+
+  private async loadTwoFactorSetup(): Promise<void> {
+    const body = document.getElementById("2fa-body");
+    if (!body) return;
+
+    let secret = "";
+    let otpauthUri = "";
+    try {
+      const res = await this.apiRequest("/api/v1/admin/auth/2fa/setup", { method: "POST" });
+      if (!res.ok) {
+        body.innerHTML = `<div style="color: #ef4444; font-size: 13px;">Failed to start 2FA setup (HTTP ${res.status}).</div>`;
+        return;
+      }
+      const data = await res.json();
+      secret = data.secret || "";
+      otpauthUri = data.otpauth_uri || "";
+    } catch {
+      body.innerHTML = `<div style="color: #ef4444; font-size: 13px;">Network error while starting 2FA setup.</div>`;
+      return;
+    }
+
+    body.innerHTML = `
+      <div style="text-align: left;">
+        <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Secret key (manual entry)</label>
+        <div style="padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; font-family: monospace; font-size: 14px; word-break: break-all; margin-bottom: 8px;">${escapeHtml(secret)}</div>
+        <a href="${escapeHtml(otpauthUri)}" style="color: #38bdf8; font-size: 12px; word-break: break-all;">Open in authenticator app</a>
+        <div style="margin: 20px 0 16px 0;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Enter 6-digit code</label>
+          <input type="text" id="2fa-code" inputmode="numeric" maxlength="6" placeholder="123456" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;" />
+        </div>
+        <button id="2fa-verify" style="width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Verify & Enable</button>
+        <div id="2fa-msg" style="font-size: 13px; margin-top: 12px; text-align: center;"></div>
+      </div>
+    `;
+
+    const verifyBtn = document.getElementById("2fa-verify") as HTMLButtonElement;
+    const codeEl = document.getElementById("2fa-code") as HTMLInputElement;
+    const msg = document.getElementById("2fa-msg")!;
+    verifyBtn.onclick = async () => {
+      const code = codeEl.value.trim();
+      if (!code) {
+        msg.style.color = "#ef4444";
+        msg.textContent = "Please enter the code from your authenticator app.";
+        return;
+      }
+      msg.style.color = "#94a3b8";
+      msg.textContent = "Verifying…";
+      try {
+        const res = await this.apiRequest("/api/v1/admin/auth/2fa/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: jsonSafe({ code }),
+        });
+        if (res.ok) {
+          // 2FA is now enabled, but the current session is still MFA-limited. Clear it and send the
+          // user back to login to obtain a full session with the fresh TOTP code.
+          try {
+            await this.apiRequest("/api/v1/admin/auth/logout", { method: "POST" });
+          } catch {}
+          this.currentUser = null;
+          this.mfaRequired = false;
+          this.render();
+          const errBox = document.getElementById("login-error");
+          if (errBox) {
+            errBox.style.color = "#10b981";
+            errBox.textContent = "2FA enabled. Please sign in again with your authenticator code.";
+          }
+        } else {
+          let errText = `Verification failed (HTTP ${res.status}).`;
+          try {
+            const err = await res.json();
+            if (err && (err.message || err.error)) errText = err.message || err.error;
+          } catch {}
+          msg.style.color = "#ef4444";
+          msg.textContent = errText;
+        }
+      } catch {
+        msg.style.color = "#ef4444";
+        msg.textContent = "Network error during verification.";
       }
     };
   }

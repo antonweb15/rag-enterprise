@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     admin_static_dir: str | None = "apps/admin/dist"  # serving the SPA as StaticFiles (Box)
     jwt_secret: str | None = None  # HS256, per-install, >= 32 bytes; generated on first start
     session_cookie_name: str = "rag_admin_session"
-    session_ttl_seconds: int = 3600
+    session_ttl_seconds: int = 86400  # 24h; rolling-refreshed on each /auth/me (keeps users in)
     session_cookie_secure: bool = True  # HttpOnly + Secure + SameSite=Lax, NOT localStorage
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     # Cookie Domain= attribute. Default None -> host-only cookie (Box / single host). In the SaaS

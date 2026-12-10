@@ -532,6 +532,9 @@ class AdminLoginResponse(CoreModel):
     user: AdminUserRead
     csrf_token: str
     message: str = "ok"
+    # True when the session is MFA-limited: the admin must still enrol 2FA (TOTP) before the
+    # panel grants access to protected endpoints. The SPA renders the enrolment screen in this case.
+    mfa_required: bool = False
 
 
 class TwoFactorSetupResponse(CoreModel):
