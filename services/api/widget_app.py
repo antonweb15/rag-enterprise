@@ -14,6 +14,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import secrets
@@ -121,6 +122,26 @@ def _render_magic_link_form(slug: str) -> str:
     return _page_shell("Sign in to chat", body)
 
 
+_WIDGET_DIST = Path(__file__).resolve().parent.parent.parent / "apps" / "widget" / "dist"
+
+
+def _widget_bundle() -> tuple[bytes | None, str]:
+    """Returns the built widget bundle and a short content hash used for cache-busting.
+
+    Files are picked deterministically (sorted, ``index-*`` entry chunk preferred) so a future
+    vendor chunk cannot make the served file random. ``(None, "")`` when no bundle is built.
+    """
+    assets = _WIDGET_DIST / "assets"
+    if not assets.is_dir():
+        return None, ""
+    files = sorted(assets.glob("*.js"))
+    if not files:
+        return None, ""
+    entry = next((f for f in files if f.name.startswith("index")), files[0])
+    content = entry.read_bytes()
+    return content, hashlib.sha256(content).hexdigest()[:12]
+
+
 def _render_chat_page(slug: str, session_token: str | None) -> str:
     """Full-screen chat page (public or post-magic-link); session token injected when present.
 
@@ -130,12 +151,15 @@ def _render_chat_page(slug: str, session_token: str | None) -> str:
     for ``private`` chat pages) and talks to the chat stream with the minted session straight away.
     """
     safe_slug = html_escape(slug, quote=True)
+    # Versioned URL: every release changes the hash, so browsers never reuse a stale bundle.
+    _, version = _widget_bundle()
+    version_qs = f"?v={version}" if version else ""
     token_attr = (
         f' data-session-token="{html_escape(session_token, quote=True)}"' if session_token else ""
     )
     body = (
         f'<rag-widget data-tenant-slug="{safe_slug}" data-open="true"{token_attr}></rag-widget>'
-        '<script src="/widget/v1.js"></script>'
+        f'<script src="/widget/v1.js{version_qs}"></script>'
     )
     return _page_shell("Chat", body)
 
@@ -803,17 +827,18 @@ class WidgetAPIApp:
         ):
             await self._send_json(send, 403, {"error": "Widget snippet is not enabled"})
             return
-        dist_path = Path(__file__).resolve().parent.parent.parent / "apps" / "widget" / "dist"
-        js_file = None
-        if dist_path.exists():
-            for f in (dist_path / "assets").glob("*.js"):
-                js_file = f
-                break
-
-        if js_file and js_file.exists():
-            content = js_file.read_bytes()
+        bundle, _ = _widget_bundle()
+        if bundle is not None:
+            content = bundle
+            # Revalidate on every load: a stable URL must never pin an old bundle after a release.
+            cache_control = b"no-cache"
         else:
-            content = b"/* Enterprise RAG Widget v1 bundle */\nconsole.log('RAG Widget loaded');"
+            logger.error("Widget bundle missing at %s; serving the error stub", _WIDGET_DIST)
+            content = (
+                b"/* Enterprise RAG Widget v1: bundle missing */\n"
+                b"console.error('RAG Widget bundle is not built (apps/widget/dist missing)');"
+            )
+            cache_control = b"no-store"
 
         await send(
             {
@@ -821,7 +846,7 @@ class WidgetAPIApp:
                 "status": 200,
                 "headers": [
                     (b"content-type", b"application/javascript; charset=utf-8"),
-                    (b"cache-control", b"public, max-age=3600"),
+                    (b"cache-control", cache_control),
                 ],
             }
         )

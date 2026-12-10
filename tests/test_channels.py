@@ -949,6 +949,18 @@ async def test_widget_snippet_served_only_when_enabled() -> None:
     )
     assert status == 200
     assert "javascript" in hdrs["content-type"]
+    # Never pinned for an hour: either revalidated (real bundle) or not stored (stub).
+    assert hdrs["cache-control"] in ("no-cache", "no-store")
+
+
+def test_chat_page_script_is_versioned_when_bundle_built() -> None:
+    """The chat page references /widget/v1.js with a content hash when the bundle exists."""
+    from services.api.widget_app import _render_chat_page, _widget_bundle
+
+    _, version = _widget_bundle()
+    html = _render_chat_page("pub", None)
+    expected = f'src="/widget/v1.js?v={version}"' if version else 'src="/widget/v1.js"'
+    assert expected in html
 
 
 # --- 20. SMTP email delivery (socket mocked) ---
