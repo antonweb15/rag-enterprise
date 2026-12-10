@@ -128,7 +128,14 @@ interface RetrievalCandidate {
   rerank_score?: number | null;
 }
 
-type TabName = "dashboard" | "files" | "chunks" | "access" | "license" | "audit" | "playground";
+interface WidgetSettings {
+  widget_snippet_enabled: boolean;
+  widget_page_mode: "disabled" | "public" | "private";
+  widget_allowed_emails: string[];
+  widget_allowed_domains: string[];
+}
+
+type TabName = "dashboard" | "files" | "chunks" | "access" | "license" | "audit" | "playground" | "widget";
 
 class AdminSPA {
   private root: HTMLElement;
@@ -303,6 +310,7 @@ class AdminSPA {
             ${this.renderNavItem("license", "📜 License")}
             ${this.renderNavItem("audit", "🛡️ Audit Log")}
             ${this.renderNavItem("playground", "🔍 Playground")}
+            ${this.currentUser?.role === "admin" ? this.renderNavItem("widget", "🧩 Widget") : ""}
           </nav>
           <div style="padding: 16px; border-top: 1px solid #334155; font-size: 13px;">
             <div style="font-weight: 600; color: #e2e8f0;">${this.currentUser?.email}</div>
@@ -678,7 +686,147 @@ class AdminSPA {
           `;
         }
       };
+    } else if (this.currentTab === "widget") {
+      await this.renderWidgetTab(container);
     }
+  }
+
+  private async renderWidgetTab(container: HTMLElement): Promise<void> {
+    container.innerHTML = `
+      <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
+      <div style="color: #94a3b8;">Loading…</div>
+    `;
+
+    const res = await this.apiRequest("/api/v1/admin/widget-settings");
+    if (res.status === 403) {
+      container.innerHTML = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
+        <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
+          Недостаточно прав для доступа к настройкам виджета.
+        </div>
+      `;
+      return;
+    }
+    if (!res.ok) {
+      container.innerHTML = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
+        <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
+          Не удалось загрузить настройки виджета (HTTP ${res.status}).
+        </div>
+      `;
+      return;
+    }
+
+    let settings: WidgetSettings;
+    try {
+      settings = await res.json();
+    } catch {
+      settings = {
+        widget_snippet_enabled: false,
+        widget_page_mode: "disabled",
+        widget_allowed_emails: [],
+        widget_allowed_domains: [],
+      };
+    }
+
+    this.renderWidgetForm(container, settings);
+  }
+
+  private renderWidgetForm(container: HTMLElement, settings: WidgetSettings): void {
+    const enabled = settings.widget_snippet_enabled === true;
+    const mode = settings.widget_page_mode || "disabled";
+    const emails = (settings.widget_allowed_emails || []).join("\n");
+    const domains = (settings.widget_allowed_domains || []).join("\n");
+    const privateDisabled = mode === "private" ? "" : "disabled";
+
+    container.innerHTML = `
+      <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
+      <div style="background: #1e293b; padding: 24px; border-radius: 8px; border: 1px solid #334155; max-width: 640px;">
+        <div style="margin-bottom: 20px;">
+          <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer;">
+            <input type="checkbox" id="widget-enabled" ${enabled ? "checked" : ""} />
+            Включить встраиваемый сниппет (/widget/v1.js)
+          </label>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Режим чат-страницы</label>
+          <select id="widget-mode" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-size: 14px;">
+            <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Отключена</option>
+            <option value="public" ${mode === "public" ? "selected" : ""}>Публичная (доступна всем)</option>
+            <option value="private" ${mode === "private" ? "selected" : ""}>Приватная (по allowlist / magic-link)</option>
+          </select>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Разрешённые email (по одному в строке)</label>
+          <textarea id="widget-emails" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(emails)}</textarea>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #cbd5e1;">Разрешённые домены (по одному в строке)</label>
+          <textarea id="widget-domains" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(domains)}</textarea>
+        </div>
+
+        <button id="widget-save-btn" style="padding: 10px 20px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Сохранить</button>
+        <div id="widget-msg" style="margin-top: 12px; font-size: 13px;"></div>
+      </div>
+    `;
+
+    const modeSelect = document.getElementById("widget-mode") as HTMLSelectElement;
+    const emailsEl = document.getElementById("widget-emails") as HTMLTextAreaElement;
+    const domainsEl = document.getElementById("widget-domains") as HTMLTextAreaElement;
+
+    modeSelect.onchange = () => {
+      const isPrivate = modeSelect.value === "private";
+      emailsEl.disabled = !isPrivate;
+      domainsEl.disabled = !isPrivate;
+    };
+
+    const saveBtn = document.getElementById("widget-save-btn") as HTMLButtonElement;
+    const msg = document.getElementById("widget-msg")!;
+    saveBtn.onclick = async () => {
+      msg.style.color = "#94a3b8";
+      msg.textContent = "Сохранение…";
+      const payload: WidgetSettings = {
+        widget_snippet_enabled: (document.getElementById("widget-enabled") as HTMLInputElement).checked,
+        widget_page_mode: modeSelect.value as WidgetSettings["widget_page_mode"],
+        widget_allowed_emails: this.parseList(emailsEl.value),
+        widget_allowed_domains: this.parseList(domainsEl.value),
+      };
+      try {
+        const saveRes = await this.apiRequest("/api/v1/admin/widget-settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: jsonSafe(payload),
+        });
+        if (saveRes.ok) {
+          const updated: WidgetSettings = await saveRes.json();
+          this.renderWidgetForm(container, updated);
+          const newMsg = document.getElementById("widget-msg")!;
+          newMsg.style.color = "#10b981";
+          newMsg.textContent = "Настройки сохранены.";
+        } else {
+          let errText = `Ошибка сохранения (HTTP ${saveRes.status}).`;
+          try {
+            const err = await saveRes.json();
+            if (err && err.error) errText = err.error;
+          } catch {}
+          msg.style.color = "#ef4444";
+          msg.textContent = errText;
+        }
+      } catch {
+        msg.style.color = "#ef4444";
+        msg.textContent = "Ошибка сети при сохранении.";
+      }
+    };
+  }
+
+  private parseList(raw: string): string[] {
+    return raw
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
   }
 
   private getStatusColor(status: string): string {
