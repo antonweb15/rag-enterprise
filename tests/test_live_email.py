@@ -20,22 +20,20 @@ from rag_core.notifications.email import send_email
 
 @pytest.mark.live_email
 def test_live_magic_link_email_via_brevo() -> None:
-    """Sends one real magic-link email; passes if the relay accepts it (no EmailDeliveryError)."""
+    """Sends one real CI test email; passes if the relay accepts it (no EmailDeliveryError)."""
     required = ["SMTP_HOST", "SMTP_FROM", "EMAIL_SMOKE_TO"]
     if any(not os.getenv(key) for key in required):
         pytest.skip("Live email env is not configured (SMTP_HOST / SMTP_FROM / EMAIL_SMOKE_TO)")
 
     to = os.environ["EMAIL_SMOKE_TO"]
-    link = "https://acme.confessa.by/api/v1/widget/magic-link/verify?token=ci-smoke"
-    subject = "CI live smoke: your sign-in link"
+    subject = "CI live email smoke test"
     text_body = (
-        f"Hello!\n\nFollow this link to open the chat (the link is valid for a limited "
-        f"time):\n{link}\n\nIf you did not request sign-in, simply ignore this email."
+        "This is an automated CI test message confirming that email delivery "
+        "through the production SMTP relay works. No action is required."
     )
     html_body = (
-        f"<p>Hello!</p><p>Click the button to open the chat "
-        f'(the link is valid for a limited time):</p><p><a href="{link}">Open chat</a>'
-        f"</p><p>If you did not request sign-in, simply ignore this email.</p>"
+        "<p>This is an automated CI test message confirming that email delivery "
+        "through the production SMTP relay works. No action is required.</p>"
     )
 
     # send_email reads SMTP_* from Settings() itself; raises EmailDeliveryError on any failure.
