@@ -472,11 +472,11 @@ class AdminSPA {
           <div style="padding: 16px; border-top: 1px solid #26332e; font-size: 13px;">
             <div style="font-weight: 600; color: #d6e0dc;">${this.currentUser?.email}</div>
             <div style="color: #8AA096; text-transform: capitalize;">Role: ${this.currentUser?.role}</div>
-            <label for="theme-select" style="display: block; margin-top: 10px; color: #8AA096; font-size: 12px;">Тема сайта</label>
+            <label for="theme-select" style="display: block; margin-top: 10px; color: #8AA096; font-size: 12px;">Site theme</label>
             <select id="theme-select" style="margin-top: 4px; width: 100%; padding: 6px 8px; background: #26332e; color: #d6e0dc; border: none; border-radius: 4px; font-size: 12px;">
-              <option value="auto" ${getThemePreference() === "auto" ? "selected" : ""}>Авто (как на устройстве)</option>
-              <option value="light" ${getThemePreference() === "light" ? "selected" : ""}>Светлая (принудительно)</option>
-              <option value="dark" ${getThemePreference() === "dark" ? "selected" : ""}>Тёмная (принудительно)</option>
+              <option value="auto" ${getThemePreference() === "auto" ? "selected" : ""}>Auto (follow device)</option>
+              <option value="light" ${getThemePreference() === "light" ? "selected" : ""}>Light (forced)</option>
+              <option value="dark" ${getThemePreference() === "dark" ? "selected" : ""}>Dark (forced)</option>
             </select>
             <button id="logout-btn" style="margin-top: 10px; width: 100%; padding: 6px 12px; background: #26332e; color: #ef4444; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">Logout</button>
           </div>
