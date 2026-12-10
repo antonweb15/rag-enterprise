@@ -135,8 +135,9 @@ def test_deploy_workflow_syncs_all_disk_mounted_infra_files() -> None:
         if host_path in _DEPLOY_EXEMPT_MOUNTS:
             continue
         assert host_path in synced, (
-            f"compose bind-mounts './{host_path}' but deploy-cloud.yml does not sync it to the VPS; "
-            "add it to the scp `source:` list or the change will never reach production."
+            f"compose bind-mounts './{host_path}' but deploy-cloud.yml does not sync it "
+            "to the VPS; add it to the scp `source:` list or the change will never reach "
+            "production."
         )
 
 
