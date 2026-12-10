@@ -249,3 +249,15 @@ The workflow file `.github/workflows/ci.yml` (implemented in the repository; CI 
    - Publishing to the private GitHub Container Registry (`ghcr.io/your-org/rag-core`).
    > **An honest assessment of the protection boundaries.** Compilation into `.so`/obfuscation is only a *cost increase* for reverse-engineering, NOT reliable IP protection: the image still runs on the client and contains enough artifacts for analysis. Real protection is provided by **(a) watermarks/canary marks for leak attribution** (see `core/licensing_and_distribution.md` §4a) and **(b) the legal contour** (the license agreement, signed Ed25519 tokens, CRL, heartbeat clone detection), not binary obfuscation.
 5. **Secrets**: management of confidential variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LICENSE_SIGNING_KEY`, `JWT_SECRET`, `GROQ_API_KEY`, `TELEGRAM_BOT_TOKEN`) strictly through **GitHub Actions Secrets**.
+
+---
+
+## 4.1. SaaS-cloud continuous deploy (`.github/workflows/deploy-cloud.yml`)
+
+Separate from the protected Box release (`release.yml`, on a `v*` tag), the **SaaS cloud** VPS is updated automatically on every green `main` (see `DEPLOYMENT_CLOUD_PLAN.md` §4 / §7, "Variant A" — build on the runner, the VPS only `pull`s):
+
+1. **Gate**: triggered via `workflow_run` after the `CI` workflow completes, and runs **only** when `conclusion == 'success'` — a red commit (lint/types/tests) never reaches production. `concurrency` with `cancel-in-progress` ensures only the newest commit is deployed.
+2. **Build & push**: the frontend bundles (`apps/*/dist`) are built with `pnpm -r build`, then `Dockerfile.cloud` (the heavy CPU-only ML stack baked in) is built and pushed to the private GHCR tagged with **both** `cloud-latest` (floating) and `cloud-<sha>` (immutable, for pinned rollbacks).
+3. **Infra sync**: the disk-mounted files that are **not** part of the image — `docker-compose.prod.yml`, `Caddyfile`, `apps/landing` (Caddy bind-mounts them from `/opt/rag`) — are `scp`-synced to the VPS **before** `up -d`, so reverse-proxy / apex landing / compose edits always reach prod. `.env` is never copied (it lives only on the server).
+4. **Deploy over SSH**: on the VPS the stack runs `compose pull && up -d` pinned to the immutable `cloud-<sha>` image (the server never builds), then force-recreates `caddy` to re-read the freshly synced bind-mounts; the `hfcache`/backups volumes and `.env` are preserved. A rollback is a one-liner: set `CLOUD_IMAGE=ghcr.io/<owner>/<repo>:cloud-<sha>` in `/opt/rag/.env` → `compose pull && up -d`.
+5. **Secrets**: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `GHCR_PAT` are stored in GitHub Actions Secrets.
