@@ -93,14 +93,17 @@ class RagWidgetElement extends HTMLElement {
     this.shadow.innerHTML = `
       <style>
         :host {
-          --rag-primary: #0066ff;
-          --rag-bg: #ffffff;
-          --rag-text: #1a1a1a;
-          --rag-border: #e2e8f0;
-          --rag-msg-bot: #f1f5f9;
-          --rag-msg-user: #0066ff;
-          --rag-msg-user-text: #ffffff;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          /* Confessa brand - 03 Jade & Cloud (light): fresh jade + cloud white. */
+          --rag-primary: #2E706D;
+          --rag-primary-hover: #255c59;
+          --rag-bg: #FBFDFC;
+          --rag-text: #14201C;
+          --rag-border: #d6e0dc;
+          --rag-msg-bot: #EEF3F1;
+          --rag-msg-user: #2E706D;
+          --rag-msg-user-text: #FBFDFC;
+          --rag-serif: "Fraunces", "Instrument Serif", Georgia, "Times New Roman", serif;
+          font-family: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
           position: fixed;
           bottom: 20px;
           right: 20px;
@@ -125,7 +128,8 @@ class RagWidgetElement extends HTMLElement {
 
         .rag-launcher:hover {
           transform: scale(1.05);
-          box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+          background: var(--rag-primary-hover);
+          box-shadow: 0 6px 16px rgba(20, 32, 28, 0.25);
         }
 
         .rag-window {
@@ -164,8 +168,10 @@ class RagWidgetElement extends HTMLElement {
         }
 
         .rag-title {
-          font-size: 16px;
+          font-family: var(--rag-serif);
+          font-size: 19px;
           font-weight: 600;
+          letter-spacing: 0.2px;
           margin: 0;
         }
 
@@ -240,7 +246,7 @@ class RagWidgetElement extends HTMLElement {
         }
 
         .rag-pill:hover {
-          background: #f0f7ff;
+          background: #EEF3F1;
         }
 
         .rag-citations {
@@ -293,13 +299,18 @@ class RagWidgetElement extends HTMLElement {
 
         .rag-send-btn {
           background: var(--rag-primary);
-          color: #ffffff;
+          color: var(--rag-msg-user-text);
           border: none;
           border-radius: 20px;
           padding: 8px 16px;
           font-size: 14px;
           font-weight: 500;
           cursor: pointer;
+          transition: background 0.15s ease;
+        }
+
+        .rag-send-btn:hover:not(:disabled) {
+          background: var(--rag-primary-hover);
         }
 
         .rag-send-btn:disabled {

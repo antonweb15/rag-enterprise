@@ -94,6 +94,9 @@ COPY alembic.ini ./alembic.ini
 COPY packages/rag_core/db/migrations ./migrations
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY apps/admin/dist ./apps/admin/dist
+# The public widget contour serves the embed bundle from apps/widget/dist via GET /widget/v1.js;
+# without it the self-hosted chat page falls back to a stub and renders a blank screen.
+COPY apps/widget/dist ./apps/widget/dist
 
 # Bake the per-build leak-attribution stamp next to the compiled core as build_stamp.json
 # (rag_core.watermark §4a): the release pipeline passes a per-release/per-client stamp via the

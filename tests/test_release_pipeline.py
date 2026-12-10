@@ -124,6 +124,27 @@ def test_dockerignore_keeps_the_admin_spa_bundle() -> None:
     assert "dist/" not in lines, "bare `dist/` line would exclude apps/admin/dist from the context"
 
 
+def test_dockerignore_keeps_the_widget_bundle() -> None:
+    """The widget embed bundle must reach the image: exclude only its node_modules/src.
+
+    A bare `apps/widget/` line would drop `apps/widget/dist`, leaving `GET /widget/v1.js`
+    to serve the console.log stub -> the self-hosted chat page renders a blank screen.
+    """
+    lines = _read(DOCKERIGNORE).splitlines()
+    assert "apps/widget/" not in lines, "bare `apps/widget/` drops the widget bundle"
+    assert "apps/widget/src/" in lines
+    assert "apps/widget/node_modules/" in lines
+
+
+def test_dockerfiles_copy_the_widget_bundle() -> None:
+    """Box and Cloud images COPY apps/widget/dist so /widget/v1.js serves the real bundle."""
+    for dockerfile in (DOCKERFILE, PROJECT_ROOT / "Dockerfile.cloud"):
+        src = _read(dockerfile)
+        assert "COPY apps/widget/dist ./apps/widget/dist" in src, (
+            f"{dockerfile.name} must COPY the prebuilt widget bundle"
+        )
+
+
 def test_release_workflow_triggers_on_version_tags() -> None:
     """The release pipeline runs on SemVer `v*` tags (IMPLEMENTATION_PLAN.md §5)."""
     src = _read(RELEASE_WORKFLOW)

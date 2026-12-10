@@ -68,6 +68,9 @@ COPY alembic.ini ./alembic.ini
 COPY packages/rag_core/db/migrations ./migrations
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY apps/admin/dist ./apps/admin/dist
+# The public widget contour serves the embed bundle from apps/widget/dist via GET /widget/v1.js;
+# without it the self-hosted chat page falls back to a stub and renders a blank screen.
+COPY apps/widget/dist ./apps/widget/dist
 
 # Model/cache + backup dirs writable by the non-root user (bge-m3 downloads ~2 GB on first start;
 # needs a persistent volume in compose so it is not re-downloaded on every restart).

@@ -40,11 +40,13 @@ IMPLEMENTATION_PLAN.md
 SPECIFICATION.md
 CONTRIBUTING.md
 
-# Frontend toolchain (only the prebuilt apps/admin/dist is copied explicitly in the Dockerfile).
+# Frontend toolchain. Only the prebuilt apps/admin/dist and apps/widget/dist are copied
+# explicitly in the Dockerfile; the source + node_modules of both SPAs are excluded.
 node_modules/
 apps/admin/node_modules/
 apps/admin/src/
-apps/widget/
+apps/widget/node_modules/
+apps/widget/src/
 pnpm-lock.yaml
 pnpm-workspace.yaml
 
