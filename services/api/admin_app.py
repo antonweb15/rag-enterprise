@@ -913,7 +913,7 @@ class AdminAPIApp:
         if slug:
             page_url = self.settings.widget_public_base_url.format(slug=slug).rstrip("/")
             snippet_code = (
-                f'<script src="{page_url}/widget/v1.js" ' f'data-tenant-slug="{slug}"></script>'
+                f'<script src="{page_url}/widget/v1.js" data-tenant-slug="{slug}"></script>'
             )
         payload["slug"] = slug
         payload["page_url"] = page_url

@@ -313,9 +313,9 @@ class WidgetAPIApp:
             # public base URL for the `public` page so the on-page chat is not refused with 403.
             allowed_origins = list(tenant.allowed_origins)
             if tenant.widget_page_mode == "public":
-                self_origin = self.settings.widget_public_base_url.format(
-                    slug=tenant.slug
-                ).rstrip("/")
+                self_origin = self.settings.widget_public_base_url.format(slug=tenant.slug).rstrip(
+                    "/"
+                )
                 if self_origin not in allowed_origins:
                     allowed_origins.append(self_origin)
             origin = headers.get("origin")
