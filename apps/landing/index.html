@@ -1,83 +1,112 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="robots" content="noindex, nofollow">
-	<title>Confessa</title>
+	<title>confessa — здесь тебя выслушают</title>
+	<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+	<link rel="apple-touch-icon" href="/favicon.svg">
+	<meta name="theme-color" content="#F5F4F0" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#0F0F12" media="(prefers-color-scheme: dark)">
+	<script>
+		// Theme: follows the device (prefers-color-scheme) unless forced in the admin panel
+		// via cookie confessa_theme=light|dark (Domain=.confessa.by). "auto" = device.
+		(function () {
+			var m = document.cookie.match(/(?:^|;\s*)confessa_theme=(light|dark)/);
+			if (m) document.documentElement.setAttribute("data-theme", m[1]);
+		})();
+	</script>
 	<style>
-		:root { color-scheme: light dark; }
+		:root {
+			--bg: #F5F4F0; --surface: #FFFFFF; --text: #0F0F12; --muted: #6B6A66;
+			--line: #E5E3DD; --accent: #2F2FE0; --aura: #B9B5FF; --on-accent: #FFFFFF; --spark: #D4FF3A;
+			color-scheme: light;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not([data-theme="light"]) {
+				--bg: #0F0F12; --surface: #18181D; --text: #F5F4F0; --muted: #8E8E96;
+				--line: #26262E; --accent: #6B6BFF; --aura: #2F2FE0; color-scheme: dark;
+			}
+		}
+		:root[data-theme="dark"] {
+			--bg: #0F0F12; --surface: #18181D; --text: #F5F4F0; --muted: #8E8E96;
+			--line: #26262E; --accent: #6B6BFF; --aura: #2F2FE0; color-scheme: dark;
+		}
 		* { box-sizing: border-box; }
 		body {
-			margin: 0;
-			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-			line-height: 1.6;
-			background: #0f172a;
-			color: #e2e8f0;
-			display: flex;
-			min-height: 100vh;
-			align-items: center;
-			justify-content: center;
-			padding: 24px;
+			margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+			font-family: "Geist", "Satoshi", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+			line-height: 1.55; font-size: 17px; overflow-x: hidden; position: relative;
 		}
-		.card {
-			max-width: 640px;
-			width: 100%;
-			background: #111827;
-			border: 1px solid #1f2937;
-			border-radius: 16px;
-			padding: 40px;
+		.aura {
+			position: fixed; width: 720px; height: 720px; right: -200px; top: -240px; border-radius: 50%;
+			background: radial-gradient(circle, color-mix(in srgb, var(--aura) 60%, transparent), transparent 70%);
+			pointer-events: none; z-index: 0;
 		}
-		h1 { margin: 0 0 8px; font-size: 28px; }
-		h2 { font-size: 18px; margin: 28px 0 8px; color: #93c5fd; }
-		p { margin: 8px 0; color: #cbd5e1; }
-		a { color: #60a5fa; }
+		.wrap { position: relative; z-index: 1; max-width: 1080px; margin: 0 auto; padding: 32px 24px 48px; }
+		header { display: flex; align-items: center; gap: 12px; }
+		.logo { width: 36px; height: 36px; }
+		.word { font-weight: 600; font-size: 26px; letter-spacing: -0.04em; }
+		.hero { padding: 96px 0 64px; max-width: 760px; }
+		h1 { font-size: clamp(44px, 8vw, 88px); line-height: 1.02; letter-spacing: -0.045em; margin: 0 0 24px; font-weight: 600; }
+		.quote { font-family: "Instrument Serif", "Iowan Old Style", Georgia, serif; font-style: italic; font-size: 26px; color: var(--muted); margin: 0 0 32px; }
+		.lead { color: var(--muted); max-width: 620px; margin: 0 0 36px; }
 		.cta {
-			display: inline-block;
-			margin-top: 16px;
-			padding: 12px 20px;
-			background: #2563eb;
-			color: #fff;
-			border-radius: 10px;
-			text-decoration: none;
-			font-weight: 600;
+			display: inline-flex; align-items: center; min-height: 52px; padding: 0 28px; border-radius: 999px;
+			background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 600;
 		}
-		code {
-			background: #1e293b;
-			padding: 2px 6px;
-			border-radius: 6px;
-			font-size: 13px;
-		}
-		ul { padding-left: 20px; }
-		.muted { color: #94a3b8; font-size: 14px; }
-		footer { margin-top: 28px; border-top: 1px solid #1f2937; padding-top: 16px; }
+		.cta:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+		.bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+		.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 28px; padding: 28px; }
+		.tile h2 { font-size: 20px; margin: 0 0 10px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+		.tile p, .tile li { color: var(--muted); margin: 6px 0; font-size: 15px; }
+		.tile ul { padding-left: 18px; margin: 0; }
+		.spark { width: 10px; height: 10px; border-radius: 50%; background: var(--spark); display: inline-block; }
+		code { background: var(--bg); border: 1px solid var(--line); padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--text); }
+		a { color: var(--accent); }
+		footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 	</style>
 </head>
 <body>
-	<main class="card">
-		<h1>Confessa</h1>
-		<p>
-			Confessa is an enterprise AI assistant built on your own documents (RAG).
-			It answers questions from employees and customers using only your
-			knowledge base, with source citations and access control.
-		</p>
-		<p>
-			It connects as a widget on your website or as a standalone chat page,
-			with anonymous or restricted (email-based) access.
-		</p>
-		<a class="cta" href="https://odinapi.by">Learn more and get started</a>
+	<div class="aura" aria-hidden="true"></div>
+	<div class="wrap">
+		<header>
+			<img class="logo" src="/favicon.svg" alt="">
+			<span class="word">confessa</span>
+		</header>
 
-		<h2>Already have access?</h2>
-		<p class="muted">Links to your admin panel and chat were sent to you by email. Address formats:</p>
-		<ul class="muted">
-			<li>Admin panel: <code>https://&lt;your-slug&gt;-admin.confessa.by</code></li>
-			<li>Chat page: <code>https://&lt;your-slug&gt;.confessa.by</code></li>
-			<li>Sign-in links are delivered by email.</li>
-		</ul>
+		<section class="hero">
+			<h1>Расскажите,<br>что на душе.</h1>
+			<p class="quote">«Иногда достаточно, чтобы тебя услышали»</p>
+			<p class="lead">
+				Confessa — AI-ассистент на ваших документах (RAG). Отвечает сотрудникам и клиентам
+				только по вашей базе знаний, со ссылками на источники и разграничением доступа.
+				Подключается виджетом на сайт или отдельной страницей чата.
+			</p>
+			<a class="cta" href="https://odinapi.by">Узнать больше и подключить</a>
+		</section>
 
-		<footer>
-			<p class="muted">Developed by <a href="https://odinapi.by">odinapi.by</a></p>
-		</footer>
-	</main>
+		<section class="bento">
+			<div class="tile">
+				<h2>Уже есть доступ? <span class="spark" aria-hidden="true"></span></h2>
+				<p>Ссылки на админку и чат пришли вам на почту.</p>
+				<ul>
+					<li>Админка: <code>https://&lt;slug&gt;-admin.confessa.by</code></li>
+					<li>Чат: <code>https://&lt;slug&gt;.confessa.by</code></li>
+				</ul>
+			</div>
+			<div class="tile">
+				<h2>Бережно</h2>
+				<p>Анонимный или ограниченный (по email) доступ. Ответы только по вашим данным.</p>
+			</div>
+			<div class="tile">
+				<h2>Прозрачно</h2>
+				<p>Каждый ответ — со ссылками на источники. Ничего не выдумываем.</p>
+			</div>
+		</section>
+
+		<footer>Разработано <a href="https://odinapi.by">odinapi.by</a></footer>
+	</div>
 </body>
 </html>

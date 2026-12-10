@@ -120,3 +120,14 @@ URLS.md
 
 # Internal backoffice (vendor contour) access runbook (do not publish)
 BACKOFFICE.md
+
+# Brand guide assets (черновики фирстиля)
+confessa-brand-guide.svg
+confessa-brand-guide.svg.png
+confessa-brand-guide.png
+confessa-brand-quiet.png
+confessa-brand-aura.png
+confessa-brand-final.png
+
+# All PNG drafts in the repo root
+/*.png

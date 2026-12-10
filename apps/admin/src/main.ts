@@ -11,6 +11,28 @@
 // - Audit Log viewer (actors, mutations, IP, payload)
 // - Retrieval Playground (query diagnostics, dense/sparse/RRF/rerank scores)
 
+// Site theme: "auto" follows the device (prefers-color-scheme); "light"/"dark" force it.
+// Stored in cookie confessa_theme on the parent domain so the apex landing (confessa.by) honours it.
+type ThemePreference = "auto" | "light" | "dark";
+
+function themeCookieDomain(): string {
+  const parts = location.hostname.split(".");
+  return parts.length > 2 ? `; Domain=.${parts.slice(-2).join(".")}` : "";
+}
+
+function getThemePreference(): ThemePreference {
+  const m = document.cookie.match(/(?:^|;\s*)confessa_theme=(light|dark)/);
+  return m ? (m[1] as ThemePreference) : "auto";
+}
+
+function setThemePreference(value: ThemePreference): void {
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  const base = `; Path=/${themeCookieDomain()}; SameSite=Lax${secure}`;
+  document.cookie = value === "auto"
+    ? `confessa_theme=; Max-Age=0${base}`
+    : `confessa_theme=${value}; Max-Age=31536000${base}`;
+}
+
 interface AdminConfig {
   deployment_mode: "saas_cloud" | "on_premise_box";
   features: string[];
@@ -450,6 +472,12 @@ class AdminSPA {
           <div style="padding: 16px; border-top: 1px solid #26332e; font-size: 13px;">
             <div style="font-weight: 600; color: #d6e0dc;">${this.currentUser?.email}</div>
             <div style="color: #8AA096; text-transform: capitalize;">Role: ${this.currentUser?.role}</div>
+            <label for="theme-select" style="display: block; margin-top: 10px; color: #8AA096; font-size: 12px;">Тема сайта</label>
+            <select id="theme-select" style="margin-top: 4px; width: 100%; padding: 6px 8px; background: #26332e; color: #d6e0dc; border: none; border-radius: 4px; font-size: 12px;">
+              <option value="auto" ${getThemePreference() === "auto" ? "selected" : ""}>Авто (как на устройстве)</option>
+              <option value="light" ${getThemePreference() === "light" ? "selected" : ""}>Светлая (принудительно)</option>
+              <option value="dark" ${getThemePreference() === "dark" ? "selected" : ""}>Тёмная (принудительно)</option>
+            </select>
             <button id="logout-btn" style="margin-top: 10px; width: 100%; padding: 6px 12px; background: #26332e; color: #ef4444; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">Logout</button>
           </div>
         </aside>
@@ -468,6 +496,11 @@ class AdminSPA {
         this.render();
       });
     });
+
+    const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
+    if (themeSelect) {
+      themeSelect.onchange = () => setThemePreference(themeSelect.value as ThemePreference);
+    }
 
     const logoutBtn = document.getElementById("logout-btn");
     if (logoutBtn) {
