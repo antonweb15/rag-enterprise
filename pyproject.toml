@@ -267,6 +267,7 @@ asyncio_mode = "auto"
 # (`pytest -m "not integration"`).
 markers = [
     "integration: security/RLS contract tests requiring Docker + Postgres+pgvector (testcontainers).",
+    "live_email: real SMTP send via the production Brevo relay (runs last in CI, skipped locally without env).",
 ]
 # Explicitly fix the event-loop fixture scope (removes the pytest-asyncio deprecation warning
 # and makes behavior stable on a future default change / running with `-W error`).

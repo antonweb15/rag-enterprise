@@ -45,7 +45,7 @@ jobs:
 
       # Unit / contract suite (everything except the Docker-backed integration gate below).
       - name: Pytest (unit & contract suite)
-        run: pytest -q -m "not integration"
+        run: pytest -q -m "not integration and not live_email"
 
       # Security contract gate (storage_schema.md §4, eval_and_ops.md §1.3) - CI-BLOCKING.
       # These RLS/ACL isolation, fail-closed, cascade re-classification and BYPASSRLS-ban tests
@@ -98,6 +98,20 @@ jobs:
       # is validated on every PR without needing a live stack.
       - name: Load/SLO gate - offline self-check (smoke)
         run: python -m tests.load_slo --self-check
+
+      # LAST: one real magic-link email through the production Brevo relay. Steps inside a job run
+      # top-to-bottom and stop at the first failure, so this executes ONLY when every gate above
+      # (lint/mypy/tests/security/eval/load) is green. Without the SMTP secrets the test skips.
+      - name: Brevo live email (one real message)
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME }}
+          EMAIL_SMOKE_TO: ${{ secrets.EMAIL_SMOKE_TO }}
+        run: pytest -q -m live_email
 
       - name: Upload evaluation reports
         if: always()
