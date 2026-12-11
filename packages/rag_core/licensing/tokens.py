@@ -3,7 +3,8 @@
 Stage K originally shipped a *second*, incompatible token codec (compact JWS over PEM keys using
 the ``cryptography`` backend). That duplicated the already-wired Stage I codec in
 ``rag_core.admin.license_crypto`` and could not round-trip with the admin panel
-(`drafts/deepseek-criticism.md` Step K §🔴1-🔴2). This module now has NO independent crypto: it delegates
+(`drafts/deepseek-criticism.md` Step K §🔴1-🔴2).
+This module now has NO independent crypto: it delegates
 to the single source of truth - the pure-Python RFC 8032 Ed25519 implementation that produces the
 canonical ``PASETO v4.public`` token (and the compatible ``JWT (EdDSA)`` option) described in
 ``core/licensing_and_distribution.md`` §3.

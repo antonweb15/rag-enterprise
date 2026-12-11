@@ -1,43 +1,43 @@
-# Confessa — бренд и стили
+# Confessa — brand and styles
 
-Единый источник правды по визуальному стилю. Исходники (PNG-черновики бренд-гайда) лежат приватно
-в `ops/private/brand-drafts/` и в git не публикуются.
+Single source of truth for the visual style. Sources (PNG brand-guide drafts) are kept privately
+in `ops/private/brand-drafts/` and are not published in git.
 
-## Позиционирование
-- Название: **Confessa**. Слоган: «Пространство, где можно говорить».
-- Tone of voice: спокойно, бережно, без давления и оценок; коротко и по-человечески; вне гендера и возраста.
-- Главная кнопка действия — глагол: «Рассказать».
+## Positioning
+- Name: **Confessa**. Tagline: "A space where you can speak".
+- Tone of voice: calm, caring, no pressure or judgement; short and human; gender- and age-neutral.
+- The primary call to action is a verb: "Tell".
 
-## Знак
-- Лаконичная непрерывная спираль — «виток доверия» (разговор, идущий внутрь). Один штрих, узнаваемый силуэт.
-- Применения: фавикон, аватар, горизонтальный лок-ап «знак + вордмарк».
-- Вордмарк набирается серифом заголовков (Fraunces).
-- Нельзя: менять пропорции, обводить, добавлять тени и градиенты, ставить на пёстрый фон с контрастом ниже WCAG AA.
-- Зона касания / минимальный кликабельный размер — 44×44 px.
+## Mark
+- A minimal continuous spiral — the "loop of trust" (a conversation going inward). One stroke, recognisable silhouette.
+- Uses: favicon, avatar, horizontal lock-up "mark + wordmark".
+- The wordmark is set in the heading serif (Fraunces).
+- Don't: change proportions, outline, add shadows or gradients, place on busy backgrounds below WCAG AA contrast.
+- Minimum touch / clickable size — 44×44 px.
 
-## Палитры
-В гайде три направления. **В продукте (виджет, админка, страница виджета) используется 03 Jade & Cloud.**
-01 Mocha — рекомендуемое направление по гайду (запасной вариант), 02 Navy & Ivory — альтернатива.
+## Palettes
+The guide has three directions. **The product (widget, admin, widget page) uses 03 Jade & Cloud.**
+01 Mocha is the guide's recommended direction (fallback), 02 Navy & Ivory is an alternative.
 
-### 03 Jade & Cloud — используется в продукте
-| Роль | Светлая | Тёмная |
+### 03 Jade & Cloud — used in the product
+| Role | Light | Dark |
 |---|---|---|
 | bg | `#EEF3F1` | `#0C1512` |
 | surface | `#FBFDFC` | `#13201C` |
 | primary (jade) | `#2E706D` (hover `#255C59`) | `#4FB39B` (hover `#7FCDB9`) |
-| ink (текст) | `#14201C` | `#E7F0EC` |
+| ink (text) | `#14201C` | `#E7F0EC` |
 | muted | `#5E7169` | `#8AA096` |
 | border | `#D6E0DC` / `#CDD8D3` | `#26332E` / `#3A4A43` |
 
-Где в коде:
-- `apps/widget/src/main.ts` — CSS-переменные `--rag-primary`, `--rag-primary-hover`, `--rag-bg`, `--rag-text`,
+Where in code:
+- `apps/widget/src/main.ts` — CSS variables `--rag-primary`, `--rag-primary-hover`, `--rag-bg`, `--rag-text`,
   `--rag-border`, `--rag-msg-bot` (`#EEF3F1`), `--rag-msg-user` (`#2E706D`), `--rag-msg-user-text` (`#FBFDFC`).
-- `services/api/widget_app.py` — `--jade`, `--jade-hover`, `--ink`, `--cloud`, `--surf`, текст второго плана `#415049`.
-- `apps/admin/src/main.ts` — тёмная тема: фон `#0C1512`, поверхности `#13201C`, границы `#26332E`,
-  текст `#B9C7C0` / `#D6E0DC`, muted `#8AA096`, акцент `#4FB39B`, кнопки `#2E706D`.
+- `services/api/widget_app.py` — `--jade`, `--jade-hover`, `--ink`, `--cloud`, `--surf`, secondary text `#415049`.
+- `apps/admin/src/main.ts` — dark theme: bg `#0C1512`, surfaces `#13201C`, borders `#26332E`,
+  text `#B9C7C0` / `#D6E0DC`, muted `#8AA096`, accent `#4FB39B`, buttons `#2E706D`.
 
-### 01 Mocha (рекомендуемое по гайду)
-| Роль | Светлая | Тёмная |
+### 01 Mocha (recommended by the guide)
+| Role | Light | Dark |
 |---|---|---|
 | bg | `#F2ECE4` | `#17120E` |
 | surface | `#FBF7F1` | `#211A15` |
@@ -46,7 +46,7 @@
 | muted | `#8A7E70` | `#A89B8B` |
 
 ### 02 Navy & Ivory
-| Роль | Светлая | Тёмная |
+| Role | Light | Dark |
 |---|---|---|
 | bg | `#EFF1F5` | `#0C121C` |
 | surface | `#FFFFFF` | `#141C2A` |
@@ -54,17 +54,17 @@
 | ink | `#10233E` | `#E8EDF5` |
 | muted | `#5C6882` | `#8A97AD` |
 
-### Служебные цвета (админка)
-| Роль | Цвет |
+### Utility colors (admin)
+| Role | Color |
 |---|---|
-| ошибка | `#EF4444`, тёмный фон ошибки `#7F1D1D`, текст `#FECACA`, `#B91C1C` |
-| успех | `#10B981` |
-| предупреждение | `#F59E0B`, `#A16207` |
-| спец. метка | `#A855F7` |
-| нейтральные (виджет) | `#64748B`, `#475569`, `#CBD5E1`, `#E2E8F0`, `#FFFFFF` |
+| error | `#EF4444`, dark error bg `#7F1D1D`, text `#FECACA`, `#B91C1C` |
+| success | `#10B981` |
+| warning | `#F59E0B`, `#A16207` |
+| special tag | `#A855F7` |
+| neutrals (widget) | `#64748B`, `#475569`, `#CBD5E1`, `#E2E8F0`, `#FFFFFF` |
 
-### Лендинг (`apps/landing/index.html`) — отдельная палитра «Aura»
-| Роль | Светлая | Тёмная (`prefers-color-scheme: dark`) |
+### Landing (`apps/landing/index.html`) — separate "Aura" palette
+| Role | Light | Dark (`prefers-color-scheme: dark`) |
 |---|---|---|
 | `--bg` | `#F5F4F0` | `#0F0F12` |
 | `--surface` | `#FFFFFF` | `#18181D` |
@@ -76,30 +76,30 @@
 | `--on-accent` | `#FFFFFF` | — |
 | `--spark` | `#D4FF3A` | — |
 
-> Лендинг пока не совпадает с продуктовой палитрой Jade. Если нужен единый бренд — перевести лендинг на Jade
-> (или Mocha) и обновить эту таблицу.
+> The landing does not match the Jade product palette yet. For a unified brand, move the landing to Jade
+> (or Mocha) and update this table.
 
-## Типографика
-- Заголовки и вордмарк: **Fraunces** → `Instrument Serif` → `Georgia` → serif (`--rag-serif`).
-- Текст и UI: гротеск (по гайду Hanken Grotesk / General Sans); в коде сейчас системный стек
+## Typography
+- Headings and wordmark: **Fraunces** → `Instrument Serif` → `Georgia` → serif (`--rag-serif`).
+- Body and UI: grotesque (guide: Hanken Grotesk / General Sans); code currently uses the system stack
   `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`.
-- Цифры, ключи, коды: моноширинный (`Menlo`, в коде `monospace`).
-- Размер основного текста — от 16 px.
+- Numbers, keys, codes: monospace (`Menlo`, in code `monospace`).
+- Body text size — 16 px and up.
 
-## Принципы
-- Правило 60-30-10: 60% фон, 30% поверхности и текст, 10% акцент. 2–3 цвета на экран.
-- Контраст по WCAG AA — не меньше 4.5:1 для текста.
-- Радиусы: 14 / 20 / 26 px. Зона касания — от 44×44 px. Знак — одной фигурой.
-- У каждого направления есть светлая и тёмная тема.
+## Principles
+- 60-30-10 rule: 60% background, 30% surfaces and text, 10% accent. 2–3 colors per screen.
+- WCAG AA contrast — at least 4.5:1 for text.
+- Radii: 14 / 20 / 26 px. Touch targets — 44×44 px and up. The mark is a single shape.
+- Every direction has a light and a dark theme.
 
-## Брендинг тенанта (white-label)
-Настраивается в админке и валидируется в `packages/rag_core/channels/branding.py`:
-- `primary_color` — 6-значный HEX (`#RRGGBB`), иначе ошибка `primary_color must be a 6-digit hex color`.
-  Подменяет `--rag-primary` в виджете (`apps/widget`) и на странице виджета (`services/api/widget_app.py`).
-- Остальные поля брендинга (название, приветствие и т.п.) — см. модель в `branding.py`.
-- По умолчанию, если тенант ничего не задал, используется Jade `#2E706D`.
+## Tenant branding (white-label)
+Configured in the admin panel and validated in `packages/rag_core/channels/branding.py`:
+- `primary_color` — 6-digit HEX (`#RRGGBB`), otherwise error `primary_color must be a 6-digit hex color`.
+  Overrides `--rag-primary` in the widget (`apps/widget`) and on the widget page (`services/api/widget_app.py`).
+- Other branding fields (name, greeting, etc.) — see the model in `branding.py`.
+- Default when the tenant sets nothing: Jade `#2E706D`.
 
-## Как менять стиль
-1. Обновить цвета и шрифты здесь.
-2. Поменять CSS-переменные в `apps/widget/src/main.ts`, `services/api/widget_app.py`, `apps/admin/src/main.ts`, `apps/landing/index.html`.
-3. Не вводить новые HEX в коде без записи в этот файл.
+## How to change the style
+1. Update colors and fonts here.
+2. Change CSS variables in `apps/widget/src/main.ts`, `services/api/widget_app.py`, `apps/admin/src/main.ts`, `apps/landing/index.html`.
+3. Do not introduce new HEX values in code without recording them in this file.

@@ -1,78 +1,78 @@
-# Runbook: прод-стек Confessa (SaaS-cloud)
+# Runbook: Confessa production stack (SaaS-cloud)
 
-Публичный документ: без IP, паролей и ключей. Хосты и доступы — в приватном `ops/private/OPS-PRIVATE.md`,
-пошаговый откат с реальными командами — `ops/private/ROLLBACK.md` (оба в `.gitignore`).
+Public document: no IPs, passwords or keys. Hosts and credentials live in the private `ops/private/OPS-PRIVATE.md`,
+the step-by-step rollback with real commands in `ops/private/ROLLBACK.md` (both in `.gitignore`).
 
-## 1. Окружение
-- VPS, проект в `/opt/rag`, стек `docker-compose.prod.yml`. Секреты — только в серверном `/opt/rag/.env`.
-- Сервисы: `migrate` (Alembic, разовый), `widget-api`, `admin-api`, `ingestion-worker`, `caddy` (единственный вход, on-demand TLS).
-- Тома: `backups`, `hfcache` (кэш моделей), `caddy_data`, `caddy_config`.
-- БД — managed Supabase (PostgreSQL + pgvector), файлы — Cloudflare R2, трейсинг — Langfuse, письма — Brevo (SMTP).
-- Схема адресов тенанта `<slug>`: виджет `https://<slug>.<домен>`, админка `https://<slug>-admin.<домен>`,
-  health — `/healthz` на обоих. Сниппет: `<script src="https://<slug>.<домен>/widget/v1.js" async></script>`.
-- Режимы страницы-чата: `disabled` / `public` / `private` (вход по magic-link через Brevo).
-- Бэкофис вендора — только loopback + SSH-туннель, в prod-compose не входит.
+## 1. Environment
+- VPS, project in `/opt/rag`, stack `docker-compose.prod.yml`. Secrets only in the server-side `/opt/rag/.env`.
+- Services: `migrate` (Alembic, one-shot), `widget-api`, `admin-api`, `ingestion-worker`, `caddy` (single entry point, on-demand TLS).
+- Volumes: `backups`, `hfcache` (model cache), `caddy_data`, `caddy_config`.
+- DB — managed Supabase (PostgreSQL + pgvector), files — Cloudflare R2, tracing — Langfuse, email — Brevo (SMTP).
+- Tenant `<slug>` addresses: widget `https://<slug>.<domain>`, admin `https://<slug>-admin.<domain>`,
+  health — `/healthz` on both. Snippet: `<script src="https://<slug>.<domain>/widget/v1.js" async></script>`.
+- Chat page modes: `disabled` / `public` / `private` (magic-link login via Brevo).
+- Vendor backoffice — loopback + SSH tunnel only, not part of the prod compose.
 
-## 2. Деплой
-Автоматически: push в main → CI → workflow `Deploy Cloud` (`.github/workflows/deploy-cloud.yml`):
-1. собирает образ и пушит в GHCR с тегами `cloud-<sha>` (неизменяемый) и `cloud-latest`;
-2. копирует на VPS `docker-compose.prod.yml`, `Caddyfile`, `apps/landing`, `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/_deploy_lib.sh`;
-3. запускает на VPS `./scripts/deploy.sh ghcr.io/<owner>/<repo>:cloud-<sha>`.
+## 2. Deploy
+Automatic: push to main → CI → workflow `Deploy Cloud` (`.github/workflows/deploy-cloud.yml`):
+1. builds the image and pushes it to GHCR tagged `cloud-<sha>` (immutable) and `cloud-latest`;
+2. copies `docker-compose.prod.yml`, `Caddyfile`, `apps/landing`, `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/_deploy_lib.sh` to the VPS;
+3. runs `./scripts/deploy.sh ghcr.io/<owner>/<repo>:cloud-<sha>` on the VPS.
 
 `scripts/deploy.sh <image>`:
-1. отказывается деплоить `latest` / `cloud-latest`;
-2. делает дамп БД в `backups/deploy/pre-cloud-<sha>.sql.gz` (хранятся 10 последних);
-3. (только при успехе) переносит прежний образ в `.deploy/previous`;
-4. `docker compose pull && up -d`, пересоздаёт `caddy`;
-5. ждёт до 120 с (`HEALTH_TIMEOUT`), пока все сервисы `running` и `healthy`;
-6. при успехе пишет образ в `.deploy/current`; при провале **автоматически откатывается** на прежний образ.
+1. refuses to deploy `latest` / `cloud-latest`;
+2. dumps the DB to `backups/deploy/pre-cloud-<sha>.sql.gz` (last 10 kept);
+3. remembers the current image in `.deploy/previous`;
+4. `docker compose pull && up -d`, recreates `caddy`;
+5. waits up to 120 s (`HEALTH_TIMEOUT`) for all services to be `running` and `healthy`;
+6. on success writes the image to `.deploy/current`; on failure **rolls back automatically** to the previous image.
 
-Все действия журналируются в `/opt/rag/.deploy/history.log`.
+Every action is logged to `/opt/rag/.deploy/history.log`.
 
-Ручной деплой конкретного коммита (на VPS):
+Manual deploy of a specific commit (on the VPS):
 ```
 cd /opt/rag && ./scripts/deploy.sh ghcr.io/<owner>/<repo>:cloud-<sha>
 ```
-`CLOUD_IMAGE` обязателен: без него `docker compose` в prod падает с ошибкой (плавающего значения по умолчанию нет).
+`CLOUD_IMAGE` is required: without it the prod `docker compose` fails (there is no floating default).
 
-## 3. Проверки после деплоя
-- [ ] `docker compose -f docker-compose.prod.yml ps` — все `running`/`healthy`, `migrate` завершён с кодом 0.
-- [ ] `curl -fsS https://<slug>.<домен>/healthz` и `https://<slug>-admin.<домен>/healthz` → 200.
-- [ ] Вход в админку тестового тенанта работает.
-- [ ] Виджет отвечает на тестовый вопрос (с источниками).
-- [ ] `docker compose -f docker-compose.prod.yml logs --tail=100 ingestion-worker` — без ошибок.
-- [ ] `tail .deploy/history.log` — последняя запись `deploy OK`.
+## 3. Post-deploy checks
+- [ ] `docker compose -f docker-compose.prod.yml ps` — all `running`/`healthy`, `migrate` exited with 0.
+- [ ] `curl -fsS https://<slug>.<domain>/healthz` and `https://<slug>-admin.<domain>/healthz` → 200.
+- [ ] Login to the test tenant admin works.
+- [ ] The widget answers a test question (with sources).
+- [ ] `docker compose -f docker-compose.prod.yml logs --tail=100 ingestion-worker` — no errors.
+- [ ] `tail .deploy/history.log` — last entry is `deploy OK`.
 
-## 4. Откат
-Одна команда на VPS:
+## 4. Rollback
+One command on the VPS:
 ```
 cd /opt/rag && ./scripts/rollback.sh
 ```
-- без аргументов — на образ из `.deploy/previous`;
-- `--to ghcr.io/<owner>/<repo>:cloud-<sha>` — на конкретный образ (теги — в `.deploy/history.log`);
-- `--with-db` — дополнительно восстановить БД из дампа перед неудачным деплоем
-  (перед этим снимается страховочный дамп `before-rollback-*`). **Теряются данные, записанные после деплоя**, поэтому
-  скрипт просит подтверждение. Нужен только если новая миграция сломала данные/схему для старого кода.
+- no arguments — back to the image in `.deploy/previous`;
+- `--to ghcr.io/<owner>/<repo>:cloud-<sha>` — to a specific image (tags in `.deploy/history.log`);
+- `--with-db` — also restore the DB from the dump taken before the failed deploy
+  (a safety dump `before-rollback-*` is taken first). **Data written after the deploy is lost**, so
+  the script asks for confirmation. Only needed if a new migration broke data/schema for the old code.
 
-Подробная пошаговая инструкция — `ops/private/ROLLBACK.md`.
+Detailed step-by-step guide — `ops/private/ROLLBACK.md`.
 
-### Правило миграций (чтобы откат был без БД)
-Только expand → contract: сначала добавляем (колонки/таблицы nullable, с дефолтами), код умеет работать
-со старой и новой схемой; удаление старого — отдельным следующим релизом. Тогда предыдущий образ работает
-на новой схеме и `rollback.sh` без `--with-db` достаточно.
+### Migration rule (so rollback needs no DB restore)
+Expand → contract only: first add (nullable columns/tables, with defaults) while the code works with
+both old and new schema; remove the old parts in a separate later release. Then the previous image runs
+on the new schema and `rollback.sh` without `--with-db` is enough.
 
-## 5. Типовые сбои
-| Симптом | Что проверить |
+## 5. Common failures
+| Symptom | What to check |
 |---|---|
-| Нет TLS на новом поддомене | Логи `caddy`; разрешает ли ask-эндпоинт этот хост; DNS wildcard указывает на VPS. |
-| `migrate` упал | `docker compose logs migrate`; DSN в `.env`; после исправления — повторный `deploy.sh`. Если схема уже частично изменена — `rollback.sh --with-db`. |
-| Не приходят magic-link письма | SMTP-настройки Brevo в `.env`/канале тенанта, лимиты и логи Brevo, логи `widget-api`. |
-| Сервис `unhealthy` | `docker compose logs <service>`; `deploy.sh` откатит сам, иначе `rollback.sh`. |
-| `pull` не проходит | `docker login ghcr.io` (токен GHCR), существует ли тег `cloud-<sha>`. |
+| No TLS on a new subdomain | `caddy` logs; whether the ask endpoint allows the host; DNS wildcard points to the VPS. |
+| `migrate` failed | `docker compose logs migrate`; DSN in `.env`; after fixing — rerun `deploy.sh`. If the schema is partially changed — `rollback.sh --with-db`. |
+| Magic-link emails not delivered | Brevo SMTP settings in `.env`/tenant channel, Brevo limits and logs, `widget-api` logs. |
+| Service `unhealthy` | `docker compose logs <service>`; `deploy.sh` rolls back itself, otherwise `rollback.sh`. |
+| `pull` fails | `docker login ghcr.io` (GHCR token), whether tag `cloud-<sha>` exists. |
 
-## 6. Бэкапы
-- Дампы перед деплоем: `/opt/rag/backups/deploy/*.sql.gz` (10 последних) — создаёт `deploy.sh`.
-- Плановые бэкапы приложения: том `backups` (`/app/backups` в контейнерах).
-- Восстановление вручную: `./scripts/rollback.sh --with-db` (по текущему деплою) или
-  `gunzip -c <dump>.sql.gz | psql "<POSTGRES_DSN без +psycopg>"`.
-- Supabase дополнительно хранит собственные point-in-time бэкапы (панель проекта).
+## 6. Backups
+- Pre-deploy dumps: `/opt/rag/backups/deploy/*.sql.gz` (last 10) — created by `deploy.sh`.
+- Scheduled application backups: volume `backups` (`/app/backups` in containers).
+- Manual restore: `./scripts/rollback.sh --with-db` (for the current deploy) or
+  `gunzip -c <dump>.sql.gz | psql "<POSTGRES_DSN without +psycopg>"`.
+- Supabase additionally keeps its own point-in-time backups (project dashboard).

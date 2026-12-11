@@ -1,4 +1,6 @@
-"""Composite hardware fingerprint (`core/license_server.md` §5, `drafts/deepseek-criticism.md` §11-13).
+"""Composite hardware fingerprint
+
+(`core/license_server.md` §5, `drafts/deepseek-criticism.md` §11-13).
 
 A naive ``hardware_id = sha256(cpu_id + mac)`` is UNRELIABLE inside Docker / K8s / VMs: a container
 restart or a rescheduled pod changes the MAC, which would wrongly invalidate an air-gapped license.

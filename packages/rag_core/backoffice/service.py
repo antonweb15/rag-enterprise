@@ -1020,7 +1020,8 @@ class BackofficeService:
         """True if the customer still owns at least one existing, active tenant installation.
 
         Used to decide churn on offboarding: with the ``1 customer : N tenants`` model a customer
-        is churned only once their LAST active installation is gone (drafts/deepseek-criticism.md Stage N 2).
+        is churned only once their LAST active installation is gone
+        (drafts/deepseek-criticism.md Stage N 2).
         """
         tenant_ids = {
             tid
@@ -1360,7 +1361,8 @@ class BackofficeService:
     ) -> None:
         """Pauses (or resumes) a tenant WITHOUT terminating it.
 
-        A standalone, independently-audited suspend step (drafts/deepseek-criticism.md Stage N 8): toggles
+        A standalone, independently-audited suspend step
+        (drafts/deepseek-criticism.md Stage N 8): toggles
         ``tenants.is_active`` so no new traffic is served, but keeps all data/objects intact.
         """
         with self._session_factory() as session, session.begin():
@@ -1564,7 +1566,8 @@ class BackofficeService:
 
         Restoring over a tenant that still exists is REFUSED unless ``overwrite=True`` is passed
         explicitly, so an older backup can never silently destroy newer live data
-        (drafts/deepseek-criticism.md Stage N 12). Scope is DB-only: ``source_uri`` strings are restored but
+        (drafts/deepseek-criticism.md Stage N 12). Scope is DB-only: ``source_uri`` strings
+        are restored but
         S3 objects / the Langfuse project are NOT re-created (see ``core/vendor_backoffice.md`` §5).
         """
         snapshot = self._backup_backend.load(backup_ref)
