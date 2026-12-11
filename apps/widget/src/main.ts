@@ -93,38 +93,44 @@ class RagWidgetElement extends HTMLElement {
     this.shadow.innerHTML = `
       <style>
         :host {
-          /* Confessa brand - 03 Jade & Cloud (light): fresh jade + cloud white. */
-          --rag-primary: #2E706D;
-          --rag-primary-hover: #255c59;
-          --rag-bg: #FBFDFC;
-          --rag-text: #14201C;
-          --rag-border: #d6e0dc;
-          --rag-msg-bot: #EEF3F1;
-          --rag-msg-user: #2E706D;
-          --rag-msg-user-text: #FBFDFC;
-          --rag-serif: "Fraunces", "Instrument Serif", Georgia, "Times New Roman", serif;
-          font-family: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          /* Confessa brand (docs/brand/BRAND.md, final): Aura - warm paper, ink, electric indigo. */
+          --rag-primary: #2F2FE0;
+          --rag-primary-hover: #2323B8;
+          --rag-bg: #FFFFFF;
+          --rag-bg-soft: #F5F4F0;
+          --rag-text: #0F0F12;
+          --rag-muted: #6B6A66;
+          --rag-border: #E5E3DD;
+          --rag-msg-bot: #F5F4F0;
+          --rag-msg-user: #2F2FE0;
+          --rag-msg-user-text: #FFFFFF;
+          --rag-aura: #B9B5FF;
+          --rag-spark: #D4FF3A;
+          --rag-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+          font-family: "Geist", "Satoshi", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
           position: fixed;
           bottom: 20px;
           right: 20px;
           z-index: 999999;
+          color: var(--rag-text);
         }
 
         @media (prefers-color-scheme: dark) {
           :host([data-layout="page"]) {
-            /* Jade & Cloud (dark) for the self-hosted full-screen chat page. */
-            --rag-primary: #4FB39B;
-            --rag-primary-hover: #7FCDB9;
-            --rag-bg: #13201C;
-            --rag-text: #E7F0EC;
-            --rag-border: #26332E;
-            --rag-msg-bot: #0C1512;
-            --rag-msg-user: #4FB39B;
-            --rag-msg-user-text: #0C1512;
+            --rag-primary: #6B6BFF;
+            --rag-primary-hover: #8A8AFF;
+            --rag-bg: #18181D;
+            --rag-bg-soft: #0F0F12;
+            --rag-text: #F5F4F0;
+            --rag-muted: #A1A1AA;
+            --rag-border: #2C2C35;
+            --rag-msg-bot: #23232B;
+            --rag-msg-user: #6B6BFF;
+            --rag-msg-user-text: #FFFFFF;
+            --rag-aura: #2F2FE0;
           }
         }
 
-        /* Full-screen layout for the chat page: a centred column instead of a floating window. */
         :host([data-layout="page"]) {
           position: static;
           display: block;
@@ -133,229 +139,116 @@ class RagWidgetElement extends HTMLElement {
           height: 100%;
           margin: 0 auto;
         }
-
         :host([data-layout="page"]) .rag-launcher,
-        :host([data-layout="page"]) .rag-close-btn {
-          display: none;
-        }
-
+        :host([data-layout="page"]) .rag-close-btn { display: none; }
         :host([data-layout="page"]) .rag-window {
-          position: static;
-          width: 100%;
-          height: 100%;
-          max-width: none;
-          max-height: none;
-          border-radius: 26px;
-          box-shadow: 0 20px 50px rgba(20, 32, 28, 0.12);
+          position: static; width: 100%; height: 100%; max-width: none; max-height: none;
+          border-radius: 28px;
+          box-shadow: 0 30px 80px -30px rgba(47, 47, 224, 0.35);
         }
+        :host([data-layout="page"]) .rag-header {
+          background: transparent; color: var(--rag-text);
+          border-bottom: 1px solid var(--rag-border); padding: 18px 22px;
+        }
+        :host([data-layout="page"]) .rag-subtitle { color: var(--rag-muted); opacity: 1; }
+        :host([data-layout="page"]) .rag-messages { padding: 24px 22px; }
+        :host([data-layout="page"]) .rag-msg { font-size: 15px; }
 
         .rag-launcher {
-          width: 56px;
-          height: 56px;
-          border-radius: 28px;
-          background: var(--rag-primary);
-          color: #ffffff;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+          width: 58px; height: 58px; border-radius: 46% 54% 50% 50% / 52% 46% 54% 48%;
+          background: linear-gradient(140deg, var(--rag-aura), var(--rag-primary));
+          color: #FFFFFF; display: flex; align-items: center; justify-content: center;
+          cursor: pointer; border: none; font-size: 24px;
+          box-shadow: 0 10px 30px -8px rgba(47, 47, 224, 0.55);
           transition: transform 0.2s ease, box-shadow 0.2s ease;
-          border: none;
-          font-size: 24px;
+          animation: rag-breathe 4s ease-in-out infinite;
         }
-
-        .rag-launcher:hover {
-          transform: scale(1.05);
-          background: var(--rag-primary-hover);
-          box-shadow: 0 6px 16px rgba(20, 32, 28, 0.25);
-        }
+        .rag-launcher:hover { transform: scale(1.06); }
+        @keyframes rag-breathe { 50% { transform: scale(1.04); } }
+        @media (prefers-reduced-motion: reduce) { .rag-launcher { animation: none; } }
 
         .rag-window {
-          position: fixed;
-          bottom: 90px;
-          right: 20px;
-          width: 380px;
-          height: 580px;
-          max-width: calc(100vw - 40px);
-          max-height: calc(100vh - 120px);
-          background: var(--rag-bg);
-          border-radius: 16px;
-          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-          display: none;
-          flex-direction: column;
-          overflow: hidden;
+          position: fixed; bottom: 92px; right: 20px; width: 380px; height: 580px;
+          max-width: calc(100vw - 40px); max-height: calc(100vh - 120px);
+          background: var(--rag-bg); border-radius: 22px;
+          box-shadow: 0 24px 60px -20px rgba(15, 15, 18, 0.35);
+          display: none; flex-direction: column; overflow: hidden;
           border: 1px solid var(--rag-border);
         }
-
-        .rag-window.open {
-          display: flex;
-        }
+        .rag-window.open { display: flex; }
 
         .rag-header {
-          padding: 16px;
-          background: var(--rag-primary);
-          color: #ffffff;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
+          padding: 16px 18px; background: var(--rag-primary); color: #FFFFFF;
+          display: flex; align-items: center; justify-content: space-between;
         }
-
-        .rag-header-content {
-          display: flex;
-          flex-direction: column;
-        }
-
-        .rag-title {
-          font-family: var(--rag-serif);
-          font-size: 19px;
-          font-weight: 600;
-          letter-spacing: 0.2px;
-          margin: 0;
-        }
-
-        .rag-subtitle {
-          font-size: 12px;
-          opacity: 0.85;
-          margin-top: 2px;
-        }
-
+        .rag-header-content { display: flex; flex-direction: column; }
+        .rag-title { font-size: 17px; font-weight: 600; letter-spacing: -0.2px; margin: 0; }
+        .rag-subtitle { font-size: 12px; opacity: 0.85; margin-top: 2px; }
         .rag-close-btn {
-          background: transparent;
-          border: none;
-          color: #ffffff;
-          font-size: 20px;
-          cursor: pointer;
-          opacity: 0.8;
-          padding: 4px;
+          background: transparent; border: none; color: inherit; font-size: 18px;
+          cursor: pointer; opacity: 0.8; padding: 4px;
         }
-
-        .rag-close-btn:hover {
-          opacity: 1;
-        }
+        .rag-close-btn:hover { opacity: 1; }
 
         .rag-messages {
-          flex: 1;
-          padding: 16px;
-          overflow-y: auto;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
+          flex: 1; padding: 16px; overflow-y: auto; display: flex;
+          flex-direction: column; gap: 12px; background: var(--rag-bg);
         }
-
         .rag-msg {
-          max-width: 85%;
-          padding: 10px 14px;
-          border-radius: 12px;
-          font-size: 14px;
-          line-height: 1.45;
-          word-break: break-word;
+          max-width: 82%; padding: 11px 15px; border-radius: 18px;
+          font-size: 14px; line-height: 1.5; word-break: break-word;
         }
-
         .rag-msg-bot {
-          background: var(--rag-msg-bot);
-          color: var(--rag-text);
-          align-self: flex-start;
-          border-bottom-left-radius: 4px;
+          background: var(--rag-msg-bot); color: var(--rag-text);
+          align-self: flex-start; border-bottom-left-radius: 6px;
         }
-
         .rag-msg-user {
-          background: var(--rag-msg-user);
-          color: var(--rag-msg-user-text);
-          align-self: flex-end;
-          border-bottom-right-radius: 4px;
+          background: var(--rag-msg-user); color: var(--rag-msg-user-text);
+          align-self: flex-end; border-bottom-right-radius: 6px;
         }
 
-        .rag-pills {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin-top: 8px;
-        }
-
+        .rag-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
         .rag-pill {
-          background: #ffffff;
-          border: 1px solid var(--rag-primary);
-          color: var(--rag-primary);
-          padding: 6px 10px;
-          border-radius: 14px;
-          font-size: 12px;
-          cursor: pointer;
-          transition: background 0.15s ease;
+          background: var(--rag-bg); border: 1px solid var(--rag-border); color: var(--rag-text);
+          padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
+          transition: border-color 0.15s ease, color 0.15s ease;
         }
-
-        .rag-pill:hover {
-          background: #EEF3F1;
-        }
+        .rag-pill:hover { border-color: var(--rag-primary); color: var(--rag-primary); }
 
         .rag-citations {
-          font-size: 11px;
-          margin-top: 8px;
-          border-top: 1px solid #cbd5e1;
-          padding-top: 6px;
-          color: #475569;
+          font-size: 12px; margin-top: 8px; border-top: 1px solid var(--rag-border);
+          padding-top: 6px; color: var(--rag-muted);
         }
-
-        .rag-feedback {
-          display: flex;
-          gap: 8px;
-          margin-top: 6px;
-        }
-
+        .rag-feedback { display: flex; gap: 8px; margin-top: 6px; }
         .rag-feedback-btn {
-          background: transparent;
-          border: 1px solid #cbd5e1;
-          border-radius: 6px;
-          padding: 2px 8px;
-          cursor: pointer;
-          font-size: 12px;
+          background: transparent; border: 1px solid var(--rag-border); color: var(--rag-muted);
+          border-radius: 999px; padding: 2px 10px; cursor: pointer; font-size: 12px;
         }
-
-        .rag-feedback-btn:hover {
-          background: #e2e8f0;
-        }
+        .rag-feedback-btn:hover { color: var(--rag-text); border-color: var(--rag-muted); }
 
         .rag-input-box {
-          padding: 12px;
+          padding: 12px; display: flex; gap: 8px; background: var(--rag-bg);
           border-top: 1px solid var(--rag-border);
-          display: flex;
-          gap: 8px;
-          background: #ffffff;
         }
-
         .rag-input {
-          flex: 1;
-          border: 1px solid var(--rag-border);
-          border-radius: 20px;
-          padding: 8px 14px;
-          font-size: 14px;
-          outline: none;
+          flex: 1; min-width: 0; border: 1px solid var(--rag-border); border-radius: 999px;
+          padding: 12px 18px; font: inherit; font-size: 15px; outline: none;
+          background: var(--rag-bg-soft); color: var(--rag-text);
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
-
+        .rag-input::placeholder { color: var(--rag-muted); }
         .rag-input:focus {
           border-color: var(--rag-primary);
+          box-shadow: 0 0 0 3px color-mix(in srgb, var(--rag-primary) 25%, transparent);
         }
-
         .rag-send-btn {
-          background: var(--rag-primary);
-          color: var(--rag-msg-user-text);
-          border: none;
-          border-radius: 20px;
-          padding: 8px 16px;
-          font-size: 14px;
-          font-weight: 500;
-          cursor: pointer;
-          transition: background 0.15s ease;
+          background: var(--rag-primary); color: #FFFFFF; border: none; border-radius: 999px;
+          padding: 0 20px; min-height: 44px; font: inherit; font-size: 14px; font-weight: 600;
+          cursor: pointer; transition: background 0.15s ease, transform 0.1s ease;
         }
-
-        .rag-send-btn:hover:not(:disabled) {
-          background: var(--rag-primary-hover);
-        }
-
-        .rag-send-btn:disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
+        .rag-send-btn:hover:not(:disabled) { background: var(--rag-primary-hover); }
+        .rag-send-btn:active:not(:disabled) { transform: scale(0.97); }
+        .rag-send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
       <div class="rag-window" id="rag-window">
@@ -368,7 +261,7 @@ class RagWidgetElement extends HTMLElement {
         </div>
         <div class="rag-messages" id="rag-messages"></div>
         <div class="rag-input-box">
-          <input type="text" class="rag-input" id="rag-input" placeholder="Type your question..." />
+          <input type="text" class="rag-input" id="rag-input" placeholder="Start typing…" />
           <button class="rag-send-btn" id="rag-send-btn">Send</button>
         </div>
       </div>
@@ -507,7 +400,7 @@ class RagWidgetElement extends HTMLElement {
       fbContainer.querySelectorAll<HTMLButtonElement>(".rag-feedback-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const action = btn.getAttribute("data-action");
-          fbContainer.innerHTML = `<span style="font-size:11px;color:#64748b;">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
+          fbContainer.innerHTML = `<span style="font-size:11px;color:var(--rag-muted);">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
         });
       });
       msgEl.appendChild(fbContainer);
@@ -620,7 +513,7 @@ class RagWidgetElement extends HTMLElement {
         fbContainer.querySelectorAll<HTMLButtonElement>(".rag-feedback-btn").forEach((btn) => {
           btn.addEventListener("click", () => {
             const action = btn.getAttribute("data-action");
-            fbContainer.innerHTML = `<span style="font-size:11px;color:#64748b;">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
+            fbContainer.innerHTML = `<span style="font-size:11px;color:var(--rag-muted);">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
           });
         });
         botMsgEl.appendChild(fbContainer);

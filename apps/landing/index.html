@@ -7,8 +7,8 @@
 	<title>confessa — a place to be heard</title>
 	<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 	<link rel="apple-touch-icon" href="/favicon.svg">
-	<meta name="theme-color" content="#EEF3F1" media="(prefers-color-scheme: light)">
-	<meta name="theme-color" content="#0C1512" media="(prefers-color-scheme: dark)">
+	<meta name="theme-color" content="#F5F4F0" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#0F0F12" media="(prefers-color-scheme: dark)">
 	<script>
 		// Theme: follows the device (prefers-color-scheme) unless forced in the admin panel
 		// via cookie confessa_theme=light|dark (Domain=.confessa.by). "auto" = device.
@@ -19,19 +19,19 @@
 	</script>
 	<style>
 		:root {
-			--bg: #EEF3F1; --surface: #FBFDFC; --text: #14201C; --muted: #5E7169;
-			--line: #D6E0DC; --accent: #2E706D; --aura: #A9D8CB; --on-accent: #FBFDFC; --spark: #7FCDB9;
+			--bg: #F5F4F0; --surface: #FFFFFF; --text: #0F0F12; --muted: #6B6A66;
+			--line: #E5E3DD; --accent: #2F2FE0; --aura: #B9B5FF; --on-accent: #FFFFFF; --spark: #D4FF3A;
 			color-scheme: light;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root:not([data-theme="light"]) {
-				--bg: #0C1512; --surface: #13201C; --text: #E7F0EC; --muted: #8AA096;
-				--line: #26332E; --accent: #4FB39B; --aura: #255C59; --on-accent: #0C1512; color-scheme: dark;
+				--bg: #0F0F12; --surface: #18181D; --text: #F5F4F0; --muted: #8E8E96;
+				--line: #26262E; --accent: #6B6BFF; --aura: #2F2FE0; color-scheme: dark;
 			}
 		}
 		:root[data-theme="dark"] {
-			--bg: #0C1512; --surface: #13201C; --text: #E7F0EC; --muted: #8AA096;
-			--line: #26332E; --accent: #4FB39B; --aura: #255C59; --on-accent: #0C1512; color-scheme: dark;
+			--bg: #0F0F12; --surface: #18181D; --text: #F5F4F0; --muted: #8E8E96;
+			--line: #26262E; --accent: #6B6BFF; --aura: #2F2FE0; color-scheme: dark;
 		}
 		* { box-sizing: border-box; }
 		body {

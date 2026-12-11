@@ -3,6 +3,25 @@
 Single source of truth for the visual style. Sources (PNG brand-guide drafts) are kept privately
 in `ops/private/brand-drafts/` and are not published in git.
 
+## Final palette - Aura (source of truth: `ops/private/brand-drafts/confessa-brand-final.png`)
+All product surfaces (chat page, widget, landing, service screens) use this palette.
+Older palettes below (Jade & Cloud, Navy & Ivory) are historical drafts and must not be used for new work.
+
+| Token   | Light     | Dark      | Role                                  |
+|---------|-----------|-----------|---------------------------------------|
+| bg      | `#F5F4F0` | `#0F0F12` | page background, input fields         |
+| surface | `#FFFFFF` | `#18181D` | cards, chat window                    |
+| text    | `#0F0F12` | `#F5F4F0` | primary text                          |
+| muted   | `#6B6A66` | `#A1A1AA` | secondary text, placeholders          |
+| line    | `#E5E3DD` | `#2C2C35` | borders                               |
+| accent  | `#2F2FE0` | `#6B6BFF` | primary buttons, user bubbles, focus  |
+| aura    | `#B9B5FF` | `#2F2FE0` | soft glow, mark gradient              |
+| spark   | `#D4FF3A` | `#D4FF3A` | dots and badges only, <= 3% of a screen |
+
+Typography: Geist / Satoshi for logo and UI (lowercase wordmark `confessa`), Instrument Serif for quotes only.
+Mark: a soft "breathing" blob with an aura -> accent gradient. Tagline: "Here you will be heard."
+Dark theme: text on surfaces keeps >= 4.5:1 contrast; bot bubbles `#23232B` on `#18181D`.
+
 ## Positioning
 - Name: **Confessa**. Tagline: "A space where you can speak".
 - Tone of voice: calm, caring, no pressure or judgement; short and human; gender- and age-neutral.
@@ -64,7 +83,7 @@ Where in code:
 | neutrals (widget) | `#64748B`, `#475569`, `#CBD5E1`, `#E2E8F0`, `#FFFFFF` |
 
 ### Landing (`apps/landing/index.html`)
-Uses Jade & Cloud (light + dark via `prefers-color-scheme`): `--bg`, `--surface`, `--text`, `--muted`, `--line`,
+Uses the final Aura palette (light + dark via `prefers-color-scheme`): `--bg`, `--surface`, `--text`, `--muted`, `--line`,
 `--accent` map to bg / surface / ink / muted / border / primary above; `--aura` `#A9D8CB` / `#255C59` and
 `--spark` `#7FCDB9` are soft jade glows.
 
@@ -91,7 +110,7 @@ Configured in the admin panel and validated in `packages/rag_core/channels/brand
 - `primary_color` — 6-digit HEX (`#RRGGBB`), otherwise error `primary_color must be a 6-digit hex color`.
   Overrides `--rag-primary` in the widget (`apps/widget`) and on the widget page (`services/api/widget_app.py`).
 - Other branding fields (name, greeting, etc.) — see the model in `branding.py`.
-- Default when the tenant sets nothing: Jade `#2E706D`.
+- Default when the tenant sets nothing: accent `#2F2FE0`.
 
 ## How to change the style
 1. Update colors and fonts here.

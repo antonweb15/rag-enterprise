@@ -57,16 +57,17 @@ logger = logging.getLogger(__name__)
 
 
 _MARK_SVG = (
-    '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 16m-2 0a2 2 0 1 1 4 0'
-    'a5 5 0 1 1-10 0a8 8 0 1 1 16 0a11 11 0 1 1-22 0" fill="none" stroke="currentColor" '
-    'stroke-width="2.4" stroke-linecap="round"/></svg>'
+    '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="cg" '
+    'x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B9B5FF"/>'
+    '<stop offset="1" stop-color="#2F2FE0"/></linearGradient></defs>'
+    '<path d="M16 2c8 0 14 5 14 13s-5 15-14 15S2 24 2 16 8 2 16 2z" fill="url(#cg)"/></svg>'
 )
 
 
 def _page_shell(title: str, body: str, *, layout: str = "card") -> str:
     """Wraps a body fragment into a minimal, self-contained, no-dependency HTML document.
 
-    Styled with the Confessa 03 Jade & Cloud tokens (docs/brand/BRAND.md), light and dark.
+    Styled with the Confessa final Aura tokens (docs/brand/BRAND.md), light and dark.
     ``layout="chat"`` renders a branded header plus a full-height chat column.
     """
     safe_title = html_escape(title)
@@ -76,39 +77,45 @@ def _page_shell(title: str, body: str, *, layout: str = "card") -> str:
         '<meta name="robots" content="noindex">'
         f"<title>{safe_title}</title>"
         "<style>"
-        ":root{--jade:#2E706D;--jade-hover:#255C59;--cloud:#EEF3F1;--surf:#FBFDFC;--ink:#14201C;"
-        "--muted:#5E7169;--border:#CDD8D3;--on-jade:#FBFDFC;color-scheme:light dark}"
-        "@media (prefers-color-scheme:dark){:root{--jade:#4FB39B;--jade-hover:#7FCDB9;"
-        "--cloud:#0C1512;--surf:#13201C;--ink:#E7F0EC;--muted:#8AA096;--border:#3A4A43;"
-        "--on-jade:#0C1512}}"
-        "body{font-family:'Hanken Grotesk',system-ui,-apple-system,Arial,sans-serif;margin:0;"
-        "min-height:100vh;display:flex;align-items:center;justify-content:center;font-size:16px;"
-        "background:radial-gradient(1200px 600px at 50% -10%,rgba(79,179,155,.18),transparent),"
-        "var(--cloud);color:var(--ink)}"
+        ":root{--bg:#F5F4F0;--surf:#FFFFFF;--ink:#0F0F12;--muted:#6B6A66;--line:#E5E3DD;"
+        "--accent:#2F2FE0;--accent-h:#2323B8;--aura:#B9B5FF;--on-accent:#FFFFFF;--field:#F5F4F0;"
+        "--spark:#D4FF3A;color-scheme:light dark}"
+        "@media (prefers-color-scheme:dark){:root{--bg:#0F0F12;--surf:#18181D;--ink:#F5F4F0;"
+        "--muted:#A1A1AA;--line:#2C2C35;--accent:#6B6BFF;--accent-h:#8A8AFF;--aura:#2F2FE0;"
+        "--field:#0F0F12}}"
+        "*{box-sizing:border-box}"
+        "body{font-family:'Geist','Satoshi',system-ui,-apple-system,'Segoe UI',Arial,sans-serif;"
+        "margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+        "font-size:16px;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}"
+        "body:before{content:'';position:fixed;top:-25vmax;right:-20vmax;width:70vmax;"
+        "height:70vmax;background:radial-gradient(closest-side,var(--aura),transparent);"
+        "opacity:.45;pointer-events:none;z-index:-1}"
         "body.chat{flex-direction:column;align-items:stretch;justify-content:flex-start;"
-        "height:100vh;box-sizing:border-box;padding:0 16px 16px}"
+        "height:100vh;height:100dvh;padding:0 16px 16px}"
         ".top{display:flex;align-items:center;gap:10px;max-width:760px;width:100%;"
-        "margin:0 auto;padding:18px 4px;box-sizing:border-box}"
-        ".mark{width:32px;height:32px;color:var(--jade);flex:none}"
-        ".word{font-family:'Fraunces','Instrument Serif',Georgia,serif;font-size:22px;"
-        "font-weight:600}"
-        ".tag{color:var(--muted);font-size:14px;margin-left:auto}"
+        "margin:0 auto;padding:18px 4px}"
+        ".mark{width:30px;height:30px;flex:none}"
+        ".word{font-size:22px;font-weight:700;letter-spacing:-.6px}"
+        ".tag{color:var(--muted);font-size:14px;margin-left:auto;display:flex;align-items:center;"
+        "gap:8px}"
+        ".tag:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--spark)}"
+        "@media (max-width:520px){.tag{display:none}}"
         ".stage{flex:1;min-height:0;width:100%}"
-        ".card{max-width:420px;margin:16px;padding:40px 36px;background:var(--surf);"
-        "border:1px solid var(--border);border-radius:26px;"
-        "box-shadow:0 20px 50px rgba(20,32,28,.1);text-align:center}"
-        ".card .mark{width:44px;height:44px;margin-bottom:12px}"
-        "h1{font-family:'Fraunces','Instrument Serif',Georgia,serif;font-weight:600;"
-        "letter-spacing:.2px;margin:0 0 10px;color:var(--ink)}"
-        "p{color:var(--muted);line-height:1.5}"
-        "input{width:100%;padding:12px 14px;margin:12px 0;border:1px solid var(--border);"
-        "border-radius:14px;box-sizing:border-box;font-size:16px;min-height:44px;"
-        "background:var(--surf);color:var(--ink)}"
-        "input:focus{outline:none;border-color:var(--jade)}"
-        "button{width:100%;padding:12px;border:0;border-radius:14px;background:var(--jade);"
-        "color:var(--on-jade);font-size:16px;font-weight:600;cursor:pointer;min-height:44px;"
-        "transition:background .15s}"
-        "button:hover{background:var(--jade-hover)}</style></head>"
+        ".card{max-width:440px;width:calc(100% - 32px);margin:16px;padding:40px 36px;"
+        "background:var(--surf);border:1px solid var(--line);border-radius:28px;"
+        "box-shadow:0 30px 80px -30px rgba(47,47,224,.35)}"
+        ".card .mark{width:44px;height:44px;margin-bottom:20px}"
+        "h1{font-weight:700;font-size:30px;line-height:1.1;letter-spacing:-.8px;margin:0 0 10px}"
+        "p{color:var(--muted);line-height:1.55;margin:0 0 8px}"
+        "input{width:100%;padding:14px 20px;margin:16px 0 12px;border:1px solid var(--line);"
+        "border-radius:999px;font:inherit;min-height:48px;background:var(--field);color:var(--ink)}"
+        "input::placeholder{color:var(--muted)}"
+        "input:focus{outline:none;border-color:var(--accent);"
+        "box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}"
+        "button{width:100%;padding:12px 24px;border:0;border-radius:999px;"
+        "background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600;"
+        "cursor:pointer;min-height:48px;transition:background .15s}"
+        "button:hover{background:var(--accent-h)}</style></head>"
         f'<body class="{html_escape(layout, quote=True)}">{body}</body></html>'
     )
 
@@ -186,8 +193,8 @@ def _render_chat_page(slug: str, session_token: str | None) -> str:
         f' data-session-token="{html_escape(session_token, quote=True)}"' if session_token else ""
     )
     body = (
-        f'<header class="top">{_MARK_SVG}<span class="word">Confessa</span>'
-        '<span class="tag">A space where you can speak</span></header>'
+        f'<header class="top">{_MARK_SVG}<span class="word">confessa</span>'
+        '<span class="tag">Here you will be heard.</span></header>'
         '<main class="stage">'
         f'<rag-widget data-tenant-slug="{safe_slug}" data-open="true" data-layout="page"'
         f"{token_attr}></rag-widget></main>"
