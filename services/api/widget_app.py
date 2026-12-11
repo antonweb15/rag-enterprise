@@ -51,6 +51,7 @@ from rag_core.contracts.settings import Settings
 from rag_core.db.session import build_session_factory
 from rag_core.generation.pipeline import GenerationPipeline
 from rag_core.notifications.email import EmailDeliveryError, send_email
+from rag_core.notifications.templates import render_email
 from rag_core.tenancy.resolver import SqlAlchemyTenantResolver, normalize_slug
 
 logger = logging.getLogger(__name__)
@@ -777,10 +778,15 @@ class WidgetAPIApp:
                 f"limited time):\n{link}\n\nIf you did not request sign-in, simply "
                 f"ignore this email."
             )
-            html_body = (
-                f"<p>Hello!</p><p>Click the button to open the chat "
-                f'(the link is valid for a limited time):</p><p><a href="{link}">Open chat</a>'
-                f"</p><p>If you did not request sign-in, simply ignore this email.</p>"
+            html_body = render_email(
+                f"Sign in to {tenant.name} chat",
+                [
+                    "Hello!",
+                    "Click the button to open the chat. The link is valid for a limited time.",
+                ],
+                cta_label="Open chat",
+                cta_url=link,
+                footer="If you did not request sign-in, simply ignore this email.",
             )
             try:
                 await asyncio.to_thread(

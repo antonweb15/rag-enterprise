@@ -33,6 +33,37 @@ function setThemePreference(value: ThemePreference): void {
     : `confessa_theme=${value}; Max-Age=31536000${base}`;
 }
 
+// Confessa final Aura palette (docs/brand/BRAND.md); inline styles reference these variables.
+const BRAND_CSS = `
+:root{--c-bg:#F5F4F0;--c-surf:#FFFFFF;--c-field:#F5F4F0;--c-line:#E5E3DD;--c-ink:#0F0F12;
+--c-ink-2:#3A3A40;--c-muted:#6B6A66;--c-accent:#2F2FE0;--c-accent-ink:#2F2FE0;--c-on-accent:#FFFFFF;
+--c-aura:#B9B5FF;--c-aura-ink:#6B4DE0;--c-spark:#D4FF3A;--c-danger:#C2362F;--c-ok:#1F8A5B;
+--c-font:"Geist","Satoshi",system-ui;color-scheme:light}
+:root[data-theme="dark"]{--c-bg:#0F0F12;--c-surf:#18181D;--c-field:#0F0F12;--c-line:#2C2C35;
+--c-ink:#F5F4F0;--c-ink-2:#D4D4D8;--c-muted:#A1A1AA;--c-accent:#6B6BFF;--c-accent-ink:#9A9AFF;
+--c-on-accent:#FFFFFF;--c-aura:#2F2FE0;--c-aura-ink:#B9B5FF;--c-danger:#FF7A70;--c-ok:#5FD39A;color-scheme:dark}
+body{margin:0;background:var(--c-bg);color:var(--c-ink);-webkit-font-smoothing:antialiased}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--c-accent)!important;
+box-shadow:0 0 0 3px color-mix(in srgb,var(--c-accent) 25%,transparent)}
+input::placeholder,textarea::placeholder{color:var(--c-muted)}
+`;
+
+function applyTheme(): void {
+  const pref = getThemePreference();
+  const dark = pref === "dark" || (pref === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
+function installBrandStyles(): void {
+  const style = document.createElement("style");
+  style.textContent = BRAND_CSS;
+  document.head.appendChild(style);
+  applyTheme();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+}
+
+installBrandStyles();
+
 interface AdminConfig {
   deployment_mode: "saas_cloud" | "on_premise_box";
   features: string[];
@@ -275,26 +306,26 @@ class AdminSPA {
     // still offer saved credentials; the field stays empty on first use.
     const lastEmail = localStorage.getItem("last_admin_email") || "";
     this.root.innerHTML = `
-      <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0C1512; font-family: -apple-system, sans-serif; color: #FBFDFC;">
-        <div style="background: #13201C; padding: 32px; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5); border: 1px solid #26332e;">
-          <h2 style="margin: 0 0 8px 0; font-size: 26px; font-weight: 600; text-align: center; font-family: 'Fraunces', 'Instrument Serif', Georgia, serif; letter-spacing: 0.2px;">Enterprise RAG Admin</h2>
-          <p style="margin: 0 0 24px 0; color: #8AA096; font-size: 14px; text-align: center;">Private Operator Contour</p>
+      <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--c-field); font-family: var(--c-font), -apple-system, sans-serif; color: var(--c-ink);">
+        <div style="background: var(--c-surf); padding: 32px; border-radius: 28px; width: 100%; max-width: 400px; box-shadow: 0 30px 80px -30px rgba(47,47,224,.35); border: 1px solid var(--c-line);">
+          <h2 style="margin: 0 0 8px 0; font-size: 26px; font-weight: 600; text-align: center; letter-spacing: -0.6px;"><span style="display:block;width:44px;height:44px;margin:0 auto 18px;border-radius:46% 54% 50% 50% / 52% 46% 54% 48%;background:linear-gradient(140deg,var(--c-aura),var(--c-accent));"></span>confessa admin</h2>
+          <p style="margin: 0 0 24px 0; color: var(--c-muted); font-size: 14px; text-align: center;">Private Operator Contour</p>
           <form id="login-form">
             <div style="margin-bottom: 16px;">
-              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Email</label>
-              <input type="email" id="login-email" name="email" autocomplete="username" required placeholder="admin@example.com" value="${escapeHtml(lastEmail)}" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Email</label>
+              <input type="email" id="login-email" name="email" autocomplete="username" required placeholder="admin@example.com" value="${escapeHtml(lastEmail)}" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;" />
             </div>
             <div style="margin-bottom: 16px;">
-              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Password</label>
-              <input type="password" id="login-password" name="password" autocomplete="current-password" required style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;" />
+              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Password</label>
+              <input type="password" id="login-password" name="password" autocomplete="current-password" required style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;" />
             </div>
             <div style="margin-bottom: 24px;">
-              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">2FA Code (if enabled)</label>
-              <input type="text" id="login-totp" name="one-time-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="6-digit code from your authenticator app" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;" />
-              <div style="color: #6b7d75; font-size: 12px; margin-top: 6px;">Leave empty if you have not enabled two-factor authentication yet.</div>
+              <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">2FA Code (if enabled)</label>
+              <input type="text" id="login-totp" name="one-time-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="6-digit code from your authenticator app" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;" />
+              <div style="color: var(--c-muted); font-size: 12px; margin-top: 6px;">Leave empty if you have not enabled two-factor authentication yet.</div>
             </div>
-            <button type="submit" style="width: 100%; padding: 12px; background: #2E706D; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Sign In</button>
-            <div id="login-error" style="color: #ef4444; font-size: 13px; margin-top: 12px; text-align: center;"></div>
+            <button type="submit" style="width: 100%; padding: 12px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Sign In</button>
+            <div id="login-error" style="color: var(--c-danger); font-size: 13px; margin-top: 12px; text-align: center;"></div>
           </form>
         </div>
       </div>
@@ -340,14 +371,14 @@ class AdminSPA {
 
   private renderTwoFactorSetup(): void {
     this.root.innerHTML = `
-      <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0C1512; font-family: -apple-system, sans-serif; color: #FBFDFC;">
-        <div style="background: #13201C; padding: 32px; border-radius: 12px; width: 100%; max-width: 440px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5); border: 1px solid #26332e;">
+      <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--c-field); font-family: var(--c-font), -apple-system, sans-serif; color: var(--c-ink);">
+        <div style="background: var(--c-surf); padding: 32px; border-radius: 28px; width: 100%; max-width: 440px; box-shadow: 0 30px 80px -30px rgba(47,47,224,.35); border: 1px solid var(--c-line);">
           <h2 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; text-align: center;">Enable Two-Factor Authentication</h2>
-          <p style="margin: 0 0 20px 0; color: #8AA096; font-size: 13px; text-align: center;">
+          <p style="margin: 0 0 20px 0; color: var(--c-muted); font-size: 13px; text-align: center;">
             Your account requires 2FA. Scan the key with an authenticator app (Google Authenticator, 1Password, Authy), then enter the 6-digit code to finish.
           </p>
-          <div id="2fa-body" style="color: #8AA096; text-align: center;">Loading…</div>
-          <button id="2fa-logout" style="margin-top: 20px; width: 100%; padding: 8px; background: #26332e; color: #b9c7c0; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;">Back to login</button>
+          <div id="2fa-body" style="color: var(--c-muted); text-align: center;">Loading…</div>
+          <button id="2fa-logout" style="margin-top: 20px; width: 100%; padding: 8px; background: var(--c-line); color: var(--c-ink-2); border: none; border-radius: 6px; cursor: pointer; font-size: 13px;">Back to login</button>
         </div>
       </div>
     `;
@@ -374,27 +405,27 @@ class AdminSPA {
     try {
       const res = await this.apiRequest("/api/v1/admin/auth/2fa/setup", { method: "POST" });
       if (!res.ok) {
-        body.innerHTML = `<div style="color: #ef4444; font-size: 13px;">Failed to start 2FA setup (HTTP ${res.status}).</div>`;
+        body.innerHTML = `<div style="color: var(--c-danger); font-size: 13px;">Failed to start 2FA setup (HTTP ${res.status}).</div>`;
         return;
       }
       const data = await res.json();
       secret = data.secret || "";
       otpauthUri = data.otpauth_uri || "";
     } catch {
-      body.innerHTML = `<div style="color: #ef4444; font-size: 13px;">Network error while starting 2FA setup.</div>`;
+      body.innerHTML = `<div style="color: var(--c-danger); font-size: 13px;">Network error while starting 2FA setup.</div>`;
       return;
     }
 
     body.innerHTML = `
       <div style="text-align: left;">
-        <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Secret key (manual entry)</label>
-        <div style="padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; font-family: monospace; font-size: 14px; word-break: break-all; margin-bottom: 8px;">${escapeHtml(secret)}</div>
-        <a href="${escapeHtml(otpauthUri)}" style="color: #4FB39B; font-size: 12px; word-break: break-all;">Open in authenticator app</a>
+        <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Secret key (manual entry)</label>
+        <div style="padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; font-family: monospace; font-size: 14px; word-break: break-all; margin-bottom: 8px;">${escapeHtml(secret)}</div>
+        <a href="${escapeHtml(otpauthUri)}" style="color: var(--c-accent-ink); font-size: 12px; word-break: break-all;">Open in authenticator app</a>
         <div style="margin: 20px 0 16px 0;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Enter 6-digit code</label>
-          <input type="text" id="2fa-code" inputmode="numeric" maxlength="6" placeholder="123456" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;" />
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Enter 6-digit code</label>
+          <input type="text" id="2fa-code" inputmode="numeric" maxlength="6" placeholder="123456" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;" />
         </div>
-        <button id="2fa-verify" style="width: 100%; padding: 12px; background: #2E706D; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Verify & Enable</button>
+        <button id="2fa-verify" style="width: 100%; padding: 12px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;">Verify & Enable</button>
         <div id="2fa-msg" style="font-size: 13px; margin-top: 12px; text-align: center;"></div>
       </div>
     `;
@@ -405,11 +436,11 @@ class AdminSPA {
     verifyBtn.onclick = async () => {
       const code = codeEl.value.trim();
       if (!code) {
-        msg.style.color = "#ef4444";
+        msg.style.color = "var(--c-danger)";
         msg.textContent = "Please enter the code from your authenticator app.";
         return;
       }
-      msg.style.color = "#8AA096";
+      msg.style.color = "var(--c-muted)";
       msg.textContent = "Verifying…";
       try {
         const res = await this.apiRequest("/api/v1/admin/auth/2fa/verify", {
@@ -428,7 +459,7 @@ class AdminSPA {
           this.render();
           const errBox = document.getElementById("login-error");
           if (errBox) {
-            errBox.style.color = "#10b981";
+            errBox.style.color = "var(--c-ok)";
             errBox.textContent = "2FA enabled. Please sign in again with your authenticator code.";
           }
         } else {
@@ -437,11 +468,11 @@ class AdminSPA {
             const err = await res.json();
             if (err && (err.message || err.error)) errText = err.message || err.error;
           } catch {}
-          msg.style.color = "#ef4444";
+          msg.style.color = "var(--c-danger)";
           msg.textContent = errText;
         }
       } catch {
-        msg.style.color = "#ef4444";
+        msg.style.color = "var(--c-danger)";
         msg.textContent = "Network error during verification.";
       }
     };
@@ -452,12 +483,12 @@ class AdminSPA {
     const modeBadge = isBox ? "📦 On-Premise Box" : "☁️ SaaS Cloud";
 
     this.root.innerHTML = `
-      <div style="display: flex; min-height: 100vh; background: #0C1512; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #FBFDFC;">
+      <div style="display: flex; min-height: 100vh; background: var(--c-field); font-family: var(--c-font), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--c-ink);">
         <!-- Sidebar -->
-        <aside style="width: 250px; background: #13201C; border-right: 1px solid #26332e; display: flex; flex-direction: column;">
-          <div style="padding: 20px; border-bottom: 1px solid #26332e;">
-            <h1 style="font-size: 20px; margin: 0; font-weight: 700; color: #4FB39B; font-family: 'Fraunces', 'Instrument Serif', Georgia, serif; letter-spacing: 0.2px;">Enterprise RAG</h1>
-            <div style="display: inline-block; margin-top: 6px; padding: 2px 8px; font-size: 11px; border-radius: 9999px; background: #26332e; color: #8AA096;">${modeBadge}</div>
+        <aside style="width: 250px; background: var(--c-surf); border-right: 1px solid var(--c-line); display: flex; flex-direction: column;">
+          <div style="padding: 20px; border-bottom: 1px solid var(--c-line);">
+            <h1 style="font-size: 20px; margin: 0; font-weight: 700; color: var(--c-accent-ink); letter-spacing: -0.6px;">confessa</h1>
+            <div style="display: inline-block; margin-top: 6px; padding: 2px 8px; font-size: 11px; border-radius: 9999px; background: var(--c-line); color: var(--c-muted);">${modeBadge}</div>
           </div>
           <nav style="flex: 1; padding: 12px;">
             ${this.renderNavItem("dashboard", "📊 Dashboard")}
@@ -469,16 +500,16 @@ class AdminSPA {
             ${this.renderNavItem("playground", "🔍 Playground")}
             ${this.currentUser?.role === "admin" ? this.renderNavItem("widget", "🧩 Widget") : ""}
           </nav>
-          <div style="padding: 16px; border-top: 1px solid #26332e; font-size: 13px;">
-            <div style="font-weight: 600; color: #d6e0dc;">${this.currentUser?.email}</div>
-            <div style="color: #8AA096; text-transform: capitalize;">Role: ${this.currentUser?.role}</div>
-            <label for="theme-select" style="display: block; margin-top: 10px; color: #8AA096; font-size: 12px;">Site theme</label>
-            <select id="theme-select" style="margin-top: 4px; width: 100%; padding: 6px 8px; background: #26332e; color: #d6e0dc; border: none; border-radius: 4px; font-size: 12px;">
+          <div style="padding: 16px; border-top: 1px solid var(--c-line); font-size: 13px;">
+            <div style="font-weight: 600; color: var(--c-ink-2);">${this.currentUser?.email}</div>
+            <div style="color: var(--c-muted); text-transform: capitalize;">Role: ${this.currentUser?.role}</div>
+            <label for="theme-select" style="display: block; margin-top: 10px; color: var(--c-muted); font-size: 12px;">Site theme</label>
+            <select id="theme-select" style="margin-top: 4px; width: 100%; padding: 6px 8px; background: var(--c-line); color: var(--c-ink-2); border: none; border-radius: 4px; font-size: 12px;">
               <option value="auto" ${getThemePreference() === "auto" ? "selected" : ""}>Auto (follow device)</option>
               <option value="light" ${getThemePreference() === "light" ? "selected" : ""}>Light (forced)</option>
               <option value="dark" ${getThemePreference() === "dark" ? "selected" : ""}>Dark (forced)</option>
             </select>
-            <button id="logout-btn" style="margin-top: 10px; width: 100%; padding: 6px 12px; background: #26332e; color: #ef4444; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">Logout</button>
+            <button id="logout-btn" style="margin-top: 10px; width: 100%; padding: 6px 12px; background: var(--c-line); color: var(--c-danger); border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">Logout</button>
           </div>
         </aside>
 
@@ -499,7 +530,7 @@ class AdminSPA {
 
     const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
     if (themeSelect) {
-      themeSelect.onchange = () => setThemePreference(themeSelect.value as ThemePreference);
+      themeSelect.onchange = () => { setThemePreference(themeSelect.value as ThemePreference); applyTheme(); }
     }
 
     const logoutBtn = document.getElementById("logout-btn");
@@ -517,8 +548,8 @@ class AdminSPA {
 
   private renderNavItem(tab: TabName, title: string): string {
     const isActive = this.currentTab === tab;
-    const bg = isActive ? "#2E706D" : "transparent";
-    const color = isActive ? "#ffffff" : "#b9c7c0";
+    const bg = isActive ? "var(--c-accent)" : "transparent";
+    const color = isActive ? "var(--c-on-accent)" : "var(--c-ink-2)";
     return `
       <div class="nav-item" data-tab="${tab}" style="padding: 10px 14px; margin-bottom: 4px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500; background: ${bg}; color: ${color};">
         ${title}
@@ -535,20 +566,20 @@ class AdminSPA {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">System Overview & Stats</h2>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
-            <div style="color: #8AA096; font-size: 13px;">Total Documents</div>
-            <div style="font-size: 28px; font-weight: 700; color: #4FB39B; margin-top: 4px;">${this.stats?.documents_total || 0}</div>
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
+            <div style="color: var(--c-muted); font-size: 13px;">Total Documents</div>
+            <div style="font-size: 28px; font-weight: 700; color: var(--c-accent-ink); margin-top: 4px;">${this.stats?.documents_total || 0}</div>
           </div>
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
-            <div style="color: #8AA096; font-size: 13px;">Child Chunks (Vectors)</div>
-            <div style="font-size: 28px; font-weight: 700; color: #a855f7; margin-top: 4px;">${this.stats?.child_chunks_total || 0}</div>
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
+            <div style="color: var(--c-muted); font-size: 13px;">Child Chunks (Vectors)</div>
+            <div style="font-size: 28px; font-weight: 700; color: var(--c-aura-ink); margin-top: 4px;">${this.stats?.child_chunks_total || 0}</div>
           </div>
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
-            <div style="color: #8AA096; font-size: 13px;">Queries (24h)</div>
-            <div style="font-size: 28px; font-weight: 700; color: #10b981; margin-top: 4px;">${this.stats?.queries_last_24h || 0}</div>
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
+            <div style="color: var(--c-muted); font-size: 13px;">Queries (24h)</div>
+            <div style="font-size: 28px; font-weight: 700; color: var(--c-ok); margin-top: 4px;">${this.stats?.queries_last_24h || 0}</div>
           </div>
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
-            <div style="color: #8AA096; font-size: 13px;">P95 Retrieval Latency</div>
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
+            <div style="color: var(--c-muted); font-size: 13px;">P95 Retrieval Latency</div>
             <div style="font-size: 28px; font-weight: 700; color: #f59e0b; margin-top: 4px;">${this.stats?.p95_retrieval_latency_ms || 120} ms</div>
           </div>
         </div>
@@ -560,17 +591,17 @@ class AdminSPA {
           <h2 style="margin: 0; font-size: 22px;">Document Manager & Ingestion</h2>
           <div style="display: flex; gap: 10px;">
             <input type="file" id="file-upload-input" multiple style="display: none;" />
-            <button id="upload-btn" style="padding: 8px 16px; background: #2E706D; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">+ Upload Files</button>
+            <button id="upload-btn" style="padding: 8px 16px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">+ Upload Files</button>
           </div>
         </div>
 
-        <div id="drop-zone" style="border: 2px dashed #3a4a43; border-radius: 8px; padding: 24px; text-align: center; color: #8AA096; margin-bottom: 24px; background: #13201C;">
+        <div id="drop-zone" style="border: 2px dashed var(--c-line); border-radius: 8px; padding: 24px; text-align: center; color: var(--c-muted); margin-bottom: 24px; background: var(--c-surf);">
           Drag and drop files or folders here (SHA256 verified client-side)
         </div>
 
-        <table style="width: 100%; border-collapse: collapse; background: #13201C; border-radius: 8px; overflow: hidden; border: 1px solid #26332e;">
+        <table style="width: 100%; border-collapse: collapse; background: var(--c-surf); border-radius: 8px; overflow: hidden; border: 1px solid var(--c-line);">
           <thead>
-            <tr style="background: #0C1512; text-align: left; font-size: 13px; color: #8AA096;">
+            <tr style="background: var(--c-field); text-align: left; font-size: 13px; color: var(--c-muted);">
               <th style="padding: 12px 16px;">File Name</th>
               <th style="padding: 12px 16px;">Status</th>
               <th style="padding: 12px 16px;">Access Level</th>
@@ -583,16 +614,16 @@ class AdminSPA {
             ${this.documents
               .map(
                 (d) => `
-              <tr style="border-top: 1px solid #26332e; font-size: 14px;">
+              <tr style="border-top: 1px solid var(--c-line); font-size: 14px;">
                 <td style="padding: 12px 16px; font-weight: 500;">${d.file_name}</td>
                 <td style="padding: 12px 16px;"><span style="padding: 2px 8px; border-radius: 4px; font-size: 12px; background: ${this.getStatusColor(d.status)};">${d.status}</span></td>
                 <td style="padding: 12px 16px;">Level ${d.access_level}</td>
                 <td style="padding: 12px 16px;">${d.parent_chunk_count} / ${d.child_chunk_count}</td>
-                <td style="padding: 12px 16px; color: #8AA096; font-size: 13px;">${new Date(d.created_at).toLocaleString()}</td>
+                <td style="padding: 12px 16px; color: var(--c-muted); font-size: 13px;">${new Date(d.created_at).toLocaleString()}</td>
                 <td style="padding: 12px 16px; text-align: right;">
-                  <button class="reclass-btn" data-id="${d.id}" data-level="${d.access_level}" style="padding: 4px 8px; background: #26332e; color: #4FB39B; border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reclassify</button>
-                  <button class="reindex-btn" data-id="${d.id}" style="padding: 4px 8px; background: #26332e; color: #a855f7; border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reindex</button>
-                  <button class="delete-btn" data-id="${d.id}" style="padding: 4px 8px; background: #26332e; color: #ef4444; border: none; border-radius: 4px; cursor: pointer;">Delete</button>
+                  <button class="reclass-btn" data-id="${d.id}" data-level="${d.access_level}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-accent-ink); border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reclassify</button>
+                  <button class="reindex-btn" data-id="${d.id}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-aura-ink); border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reindex</button>
+                  <button class="delete-btn" data-id="${d.id}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-danger); border: none; border-radius: 4px; cursor: pointer;">Delete</button>
                 </td>
               </tr>
             `
@@ -606,9 +637,9 @@ class AdminSPA {
     } else if (this.currentTab === "chunks") {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">RAG Structure & Chunk Viewer</h2>
-        <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e; margin-bottom: 20px;">
+        <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line); margin-bottom: 20px;">
           <label style="display: block; font-size: 14px; margin-bottom: 8px;">Select Document:</label>
-          <select id="chunk-doc-select" style="padding: 8px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; width: 100%; max-width: 400px;">
+          <select id="chunk-doc-select" style="padding: 8px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); width: 100%; max-width: 400px;">
             <option value="">-- Choose document --</option>
             ${this.documents.map((d) => `<option value="${d.id}">${d.file_name} (${d.status})</option>`).join("")}
           </select>
@@ -624,14 +655,14 @@ class AdminSPA {
           const chunks: ChunkView[] = await res.json();
           const tree = document.getElementById("chunks-tree")!;
           tree.innerHTML = `
-            <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+            <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
               <h3 style="margin-top: 0; font-size: 16px;">Found ${chunks.length} chunks</h3>
               ${chunks
                 .map(
                   (c) => `
-                <div style="border-left: 3px solid ${c.level === "parent" ? "#4FB39B" : "#a855f7"}; padding-left: 12px; margin-bottom: 12px;">
-                  <div style="font-size: 12px; color: #8AA096;">${c.level.toUpperCase()} CHUNK #${c.chunk_index} | ${c.token_count} tokens ${c.dense_norm ? `| Norm: ${c.dense_norm.toFixed(3)}` : ""}</div>
-                  <div style="margin-top: 4px; font-size: 14px; color: #d6e0dc; white-space: pre-wrap;">${escapeHtml(c.content)}</div>
+                <div style="border-left: 3px solid ${c.level === "parent" ? "var(--c-accent-ink)" : "var(--c-aura-ink)"}; padding-left: 12px; margin-bottom: 12px;">
+                  <div style="font-size: 12px; color: var(--c-muted);">${c.level.toUpperCase()} CHUNK #${c.chunk_index} | ${c.token_count} tokens ${c.dense_norm ? `| Norm: ${c.dense_norm.toFixed(3)}` : ""}</div>
+                  <div style="margin-top: 4px; font-size: 14px; color: var(--c-ink-2); white-space: pre-wrap;">${escapeHtml(c.content)}</div>
                 </div>
               `
                 )
@@ -646,11 +677,11 @@ class AdminSPA {
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management (§5A: RBAC & Clearance)</h2>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;">
           <!-- Users -->
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">End Users & Clearance</h3>
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
               <thead>
-                <tr style="text-align: left; color: #8AA096;">
+                <tr style="text-align: left; color: var(--c-muted);">
                   <th style="padding: 6px;">User ID</th>
                   <th style="padding: 6px;">Channel</th>
                   <th style="padding: 6px;">Level</th>
@@ -660,7 +691,7 @@ class AdminSPA {
                 ${this.users
                   .map(
                     (u) => `
-                  <tr style="border-top: 1px solid #26332e;">
+                  <tr style="border-top: 1px solid var(--c-line);">
                     <td style="padding: 6px;">${u.channel_user_id}</td>
                     <td style="padding: 6px;">${u.channel}</td>
                     <td style="padding: 6px;">Level ${u.access_level}</td>
@@ -673,11 +704,11 @@ class AdminSPA {
           </div>
 
           <!-- Groups -->
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">Groups (Enterprise ACL)</h3>
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
               <thead>
-                <tr style="text-align: left; color: #8AA096;">
+                <tr style="text-align: left; color: var(--c-muted);">
                   <th style="padding: 6px;">Group Name</th>
                   <th style="padding: 6px;">Base Level</th>
                 </tr>
@@ -686,7 +717,7 @@ class AdminSPA {
                 ${this.groups
                   .map(
                     (g) => `
-                  <tr style="border-top: 1px solid #26332e;">
+                  <tr style="border-top: 1px solid var(--c-line);">
                     <td style="padding: 6px;">${g.name}</td>
                     <td style="padding: 6px;">Level ${g.access_level}</td>
                   </tr>
@@ -698,11 +729,11 @@ class AdminSPA {
           </div>
 
           <!-- Collections -->
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">Document Collections</h3>
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
               <thead>
-                <tr style="text-align: left; color: #8AA096;">
+                <tr style="text-align: left; color: var(--c-muted);">
                   <th style="padding: 6px;">Collection Name</th>
                   <th style="padding: 6px;">Access Level</th>
                 </tr>
@@ -711,7 +742,7 @@ class AdminSPA {
                 ${this.collections
                   .map(
                     (c) => `
-                  <tr style="border-top: 1px solid #26332e;">
+                  <tr style="border-top: 1px solid var(--c-line);">
                     <td style="padding: 6px;">${c.name}</td>
                     <td style="padding: 6px;">Level ${c.access_level}</td>
                   </tr>
@@ -729,28 +760,28 @@ class AdminSPA {
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">License Management</h2>
         ${
           this.license?.restricted_mode
-            ? `<div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; margin-bottom: 20px; color: #fecaca;">
+            ? `<div style="background: #7f1d1d; border: 1px solid var(--c-danger); padding: 16px; border-radius: 8px; margin-bottom: 20px; color: #fecaca;">
                  <strong>⚠️ RESTRICTED MODE:</strong> ${this.license.restricted_reason || "License is expired or invalid"}
                </div>`
             : ""
         }
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">Current License</h3>
             <p><strong>Plan:</strong> ${this.license?.plan}</p>
             <p><strong>Mode:</strong> ${this.license?.mode}</p>
             <p><strong>Valid:</strong> ${this.license?.is_valid ? "✅ Yes" : "❌ No"}</p>
             <p><strong>Documents:</strong> ${this.license?.used_documents} / ${this.license?.max_documents}</p>
             <p><strong>Users:</strong> ${this.license?.used_users} / ${this.license?.max_users}</p>
-            <p><strong>Hardware ID:</strong> <code style="background: #0C1512; padding: 2px 6px; border-radius: 4px;">${this.license?.hardware_id || "cloud-managed"}</code></p>
+            <p><strong>Hardware ID:</strong> <code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px;">${this.license?.hardware_id || "cloud-managed"}</code></p>
           </div>
 
-          <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">Activate New License</h3>
             <form id="activate-license-form">
               <label style="display: block; font-size: 13px; margin-bottom: 6px;">Activation Code / Token / .key</label>
-              <textarea id="license-key-input" placeholder="RAG-ENT-XXXX-YYYY or paste PASETO token" style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px; margin-bottom: 12px;"></textarea>
-              <button type="submit" style="padding: 10px 20px; background: #2E706D; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Activate</button>
+              <textarea id="license-key-input" placeholder="RAG-ENT-XXXX-YYYY or paste PASETO token" style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-family: monospace; font-size: 13px; margin-bottom: 12px;"></textarea>
+              <button type="submit" style="padding: 10px 20px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Activate</button>
             </form>
           </div>
         </div>
@@ -774,9 +805,9 @@ class AdminSPA {
       await this.loadAudit();
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Audit Log (Security & Mutations)</h2>
-        <table style="width: 100%; border-collapse: collapse; background: #13201C; border-radius: 8px; overflow: hidden; border: 1px solid #26332e; font-size: 13px;">
+        <table style="width: 100%; border-collapse: collapse; background: var(--c-surf); border-radius: 8px; overflow: hidden; border: 1px solid var(--c-line); font-size: 13px;">
           <thead>
-            <tr style="background: #0C1512; text-align: left; color: #8AA096;">
+            <tr style="background: var(--c-field); text-align: left; color: var(--c-muted);">
               <th style="padding: 10px 14px;">Timestamp</th>
               <th style="padding: 10px 14px;">Actor</th>
               <th style="padding: 10px 14px;">Action</th>
@@ -788,12 +819,12 @@ class AdminSPA {
             ${this.auditLogs
               .map(
                 (a) => `
-              <tr style="border-top: 1px solid #26332e;">
-                <td style="padding: 10px 14px; color: #8AA096;">${new Date(a.created_at).toLocaleString()}</td>
+              <tr style="border-top: 1px solid var(--c-line);">
+                <td style="padding: 10px 14px; color: var(--c-muted);">${new Date(a.created_at).toLocaleString()}</td>
                 <td style="padding: 10px 14px; font-weight: 500;">${a.actor_email}</td>
-                <td style="padding: 10px 14px;"><code style="background: #0C1512; padding: 2px 6px; border-radius: 4px; color: #4FB39B;">${a.action}</code></td>
+                <td style="padding: 10px 14px;"><code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px; color: var(--c-accent-ink);">${a.action}</code></td>
                 <td style="padding: 10px 14px;">${a.object_type || "—"}</td>
-                <td style="padding: 10px 14px; color: #8AA096;">${a.ip_address || "local"}</td>
+                <td style="padding: 10px 14px; color: var(--c-muted);">${a.ip_address || "local"}</td>
               </tr>
             `
               )
@@ -804,16 +835,16 @@ class AdminSPA {
     } else if (this.currentTab === "playground") {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Retrieval Diagnostics Playground</h2>
-        <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e; margin-bottom: 24px;">
+        <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line); margin-bottom: 24px;">
           <div style="display: flex; gap: 12px; margin-bottom: 12px;">
-            <input type="text" id="play-query" placeholder="Enter test query..." style="flex: 1; padding: 10px 14px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;" />
-            <select id="play-level" style="padding: 10px 14px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff;">
+            <input type="text" id="play-query" placeholder="Enter test query..." style="flex: 1; padding: 10px 14px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;" />
+            <select id="play-level" style="padding: 10px 14px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink);">
               <option value="0">Level 0 (Public)</option>
               <option value="1">Level 1 (Internal)</option>
               <option value="2">Level 2 (Confidential)</option>
               <option value="3">Level 3 (Strict)</option>
             </select>
-            <button id="play-btn" style="padding: 10px 20px; background: #2E706D; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Search</button>
+            <button id="play-btn" style="padding: 10px 20px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Search</button>
           </div>
         </div>
         <div id="play-results"></div>
@@ -835,17 +866,17 @@ class AdminSPA {
           const candidates: RetrievalCandidate[] = data.candidates || [];
           const box = document.getElementById("play-results")!;
           box.innerHTML = `
-            <div style="background: #13201C; padding: 20px; border-radius: 8px; border: 1px solid #26332e;">
+            <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
               <h3 style="margin-top: 0;">Candidates (${candidates.length})</h3>
               ${candidates
                 .map(
                   (c, idx) => `
-                <div style="padding: 12px; border-bottom: 1px solid #26332e;">
-                  <div style="display: flex; justify-content: space-between; font-size: 13px; color: #8AA096; margin-bottom: 4px;">
+                <div style="padding: 12px; border-bottom: 1px solid var(--c-line);">
+                  <div style="display: flex; justify-content: space-between; font-size: 13px; color: var(--c-muted); margin-bottom: 4px;">
                     <span>#${idx + 1} | RRF Score: ${c.rrf_score.toFixed(4)} | Rerank: ${c.rerank_score ? c.rerank_score.toFixed(4) : "—"}</span>
                     <span>Dense: ${c.dense_rank || "—"} | Sparse: ${c.sparse_rank || "—"}</span>
                   </div>
-                  <div style="font-size: 14px; color: #d6e0dc;">${escapeHtml(c.content)}</div>
+                  <div style="font-size: 14px; color: var(--c-ink-2);">${escapeHtml(c.content)}</div>
                 </div>
               `
                 )
@@ -862,14 +893,14 @@ class AdminSPA {
   private async renderWidgetTab(container: HTMLElement): Promise<void> {
     container.innerHTML = `
       <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
-      <div style="color: #8AA096;">Loading…</div>
+      <div style="color: var(--c-muted);">Loading…</div>
     `;
 
     const res = await this.apiRequest("/api/v1/admin/widget-settings");
     if (res.status === 403) {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
-        <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
+        <div style="background: #7f1d1d; border: 1px solid var(--c-danger); padding: 16px; border-radius: 8px; color: #fecaca;">
           Insufficient permissions to access widget settings.
         </div>
       `;
@@ -878,7 +909,7 @@ class AdminSPA {
     if (!res.ok) {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
-        <div style="background: #7f1d1d; border: 1px solid #ef4444; padding: 16px; border-radius: 8px; color: #fecaca;">
+        <div style="background: #7f1d1d; border: 1px solid var(--c-danger); padding: 16px; border-radius: 8px; color: #fecaca;">
           Failed to load widget settings (HTTP ${res.status}).
         </div>
       `;
@@ -913,15 +944,15 @@ class AdminSPA {
       (slug ? `<script src="${pageUrl}/widget/v1.js" data-tenant-slug="${slug}"></script>` : "");
 
     const sectionStyle =
-      "background: #13201C; padding: 24px; border-radius: 8px; border: 1px solid #26332e; max-width: 640px; margin-bottom: 20px;";
+      "background: var(--c-surf); padding: 24px; border-radius: 8px; border: 1px solid var(--c-line); max-width: 640px; margin-bottom: 20px;";
     const copyBtnStyle =
-      "padding: 8px 14px; background: #26332e; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px;";
+      "padding: 8px 14px; background: var(--c-line); color: var(--c-ink); border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px;";
 
     container.innerHTML = `
       <h2 style="margin: 0 0 20px 0; font-size: 22px;">Widget Settings</h2>
 
       <div style="${sectionStyle}">
-        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: #d6e0dc;">Site snippet</h3>
+        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: var(--c-ink-2);">Site snippet</h3>
         <div style="margin-bottom: 20px;">
           <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer;">
             <input type="checkbox" id="widget-enabled" ${enabled ? "checked" : ""} />
@@ -929,26 +960,26 @@ class AdminSPA {
           </label>
         </div>
         <div>
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Embed code (paste into your site)</label>
-          <textarea id="widget-snippet-code" readonly style="width: 100%; box-sizing: border-box; height: 72px; padding: 10px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #7fcdb9; font-family: monospace; font-size: 13px;">${escapeHtml(snippetCode)}</textarea>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Embed code (paste into your site)</label>
+          <textarea id="widget-snippet-code" readonly style="width: 100%; box-sizing: border-box; height: 72px; padding: 10px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-accent-ink); font-family: monospace; font-size: 13px;">${escapeHtml(snippetCode)}</textarea>
           <button id="widget-copy-snippet" style="margin-top: 8px; ${copyBtnStyle}" ${snippetCode ? "" : "disabled"}>Copy snippet</button>
         </div>
       </div>
 
       <div style="${sectionStyle}">
-        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: #d6e0dc;">Chat page</h3>
+        <h3 style="margin: 0 0 16px 0; font-size: 16px; color: var(--c-ink-2);">Chat page</h3>
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Page URL</label>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Page URL</label>
           <div style="display: flex; gap: 8px; align-items: center;">
-            <input id="widget-page-url" readonly value="${escapeHtml(pageUrl)}" style="flex: 1; box-sizing: border-box; padding: 10px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #7fcdb9; font-family: monospace; font-size: 13px;" />
-            <a id="widget-open-page" href="${escapeHtml(pageUrl)}" target="_blank" rel="noopener" style="padding: 8px 14px; background: #2E706D; color: #fff; border-radius: 6px; font-weight: 600; font-size: 13px; text-decoration: none; ${pageUrl ? "" : "pointer-events: none; opacity: 0.5;"}">Open</a>
+            <input id="widget-page-url" readonly value="${escapeHtml(pageUrl)}" style="flex: 1; box-sizing: border-box; padding: 10px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-accent-ink); font-family: monospace; font-size: 13px;" />
+            <a id="widget-open-page" href="${escapeHtml(pageUrl)}" target="_blank" rel="noopener" style="padding: 8px 14px; background: var(--c-accent); color: var(--c-on-accent); border-radius: 6px; font-weight: 600; font-size: 13px; text-decoration: none; ${pageUrl ? "" : "pointer-events: none; opacity: 0.5;"}">Open</a>
             <button id="widget-copy-url" style="${copyBtnStyle}" ${pageUrl ? "" : "disabled"}>Copy</button>
           </div>
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Chat page mode</label>
-          <select id="widget-mode" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-size: 14px;">
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Chat page mode</label>
+          <select id="widget-mode" style="width: 100%; box-sizing: border-box; padding: 10px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-size: 14px;">
             <option value="disabled" ${mode === "disabled" ? "selected" : ""}>Disabled (hidden)</option>
             <option value="public" ${mode === "public" ? "selected" : ""}>Public (available to everyone)</option>
             <option value="private" ${mode === "private" ? "selected" : ""}>Private (allowlist / magic-link)</option>
@@ -956,18 +987,18 @@ class AdminSPA {
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Allowed emails (one per line)</label>
-          <textarea id="widget-emails" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(emails)}</textarea>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Allowed emails (one per line)</label>
+          <textarea id="widget-emails" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-family: monospace; font-size: 13px;">${escapeHtml(emails)}</textarea>
         </div>
 
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: #b9c7c0;">Allowed email domains (magic-link, one per line)</label>
-          <textarea id="widget-domains" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: #0C1512; border: 1px solid #26332e; border-radius: 6px; color: #fff; font-family: monospace; font-size: 13px;">${escapeHtml(domains)}</textarea>
+          <label style="display: block; font-size: 13px; margin-bottom: 6px; color: var(--c-ink-2);">Allowed email domains (magic-link, one per line)</label>
+          <textarea id="widget-domains" ${privateDisabled} style="width: 100%; box-sizing: border-box; height: 100px; padding: 10px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); font-family: monospace; font-size: 13px;">${escapeHtml(domains)}</textarea>
         </div>
       </div>
 
       <div style="max-width: 640px;">
-        <button id="widget-save-btn" style="padding: 10px 20px; background: #2E706D; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Save</button>
+        <button id="widget-save-btn" style="padding: 10px 20px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Save</button>
         <div id="widget-msg" style="margin-top: 12px; font-size: 13px;"></div>
       </div>
     `;
@@ -1002,7 +1033,7 @@ class AdminSPA {
     const saveBtn = document.getElementById("widget-save-btn") as HTMLButtonElement;
     const msg = document.getElementById("widget-msg")!;
     saveBtn.onclick = async () => {
-      msg.style.color = "#8AA096";
+      msg.style.color = "var(--c-muted)";
       msg.textContent = "Saving…";
       const payload: WidgetSettings = {
         widget_snippet_enabled: (document.getElementById("widget-enabled") as HTMLInputElement).checked,
@@ -1027,7 +1058,7 @@ class AdminSPA {
             snippet_code: updated.snippet_code ?? settings.snippet_code,
           });
           const newMsg = document.getElementById("widget-msg")!;
-          newMsg.style.color = "#10b981";
+          newMsg.style.color = "var(--c-ok)";
           newMsg.textContent = "Settings saved.";
         } else {
           let errText = `Failed to save (HTTP ${saveRes.status}).`;
@@ -1035,11 +1066,11 @@ class AdminSPA {
             const err = await saveRes.json();
             if (err && err.error) errText = err.error;
           } catch {}
-          msg.style.color = "#ef4444";
+          msg.style.color = "var(--c-danger)";
           msg.textContent = errText;
         }
       } catch {
-        msg.style.color = "#ef4444";
+        msg.style.color = "var(--c-danger)";
         msg.textContent = "Network error while saving.";
       }
     };
@@ -1080,7 +1111,7 @@ class AdminSPA {
       case "failed":
         return "#b91c1c";
       default:
-        return "#3a4a43";
+        return "var(--c-line)";
     }
   }
 
