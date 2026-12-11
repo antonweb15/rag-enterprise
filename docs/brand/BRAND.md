@@ -63,21 +63,15 @@ Where in code:
 | special tag | `#A855F7` |
 | neutrals (widget) | `#64748B`, `#475569`, `#CBD5E1`, `#E2E8F0`, `#FFFFFF` |
 
-### Landing (`apps/landing/index.html`) — separate "Aura" palette
-| Role | Light | Dark (`prefers-color-scheme: dark`) |
-|---|---|---|
-| `--bg` | `#F5F4F0` | `#0F0F12` |
-| `--surface` | `#FFFFFF` | `#18181D` |
-| `--text` | `#0F0F12` | `#F5F4F0` |
-| `--muted` | `#6B6A66` | `#8E8E96` |
-| `--line` | `#E5E3DD` | `#26262E` |
-| `--accent` | `#2F2FE0` | `#6B6BFF` |
-| `--aura` | `#B9B5FF` | `#2F2FE0` |
-| `--on-accent` | `#FFFFFF` | — |
-| `--spark` | `#D4FF3A` | — |
+### Landing (`apps/landing/index.html`)
+Uses Jade & Cloud (light + dark via `prefers-color-scheme`): `--bg`, `--surface`, `--text`, `--muted`, `--line`,
+`--accent` map to bg / surface / ink / muted / border / primary above; `--aura` `#A9D8CB` / `#255C59` and
+`--spark` `#7FCDB9` are soft jade glows.
 
-> The landing does not match the Jade product palette yet. For a unified brand, move the landing to Jade
-> (or Mocha) and update this table.
+### Chat page (`services/api/widget_app.py`)
+Full-screen layout: header with the spiral mark + "Confessa" wordmark, the widget mounted with
+`data-layout="page"` as a centred column (max 760 px, radius 26 px). Light/dark follow the system theme;
+service screens (sign-in, invalid link, not activated) are cards with the mark.
 
 ## Typography
 - Headings and wordmark: **Fraunces** → `Instrument Serif` → `Georgia` → serif (`--rag-serif`).

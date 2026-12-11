@@ -56,8 +56,19 @@ from rag_core.tenancy.resolver import SqlAlchemyTenantResolver, normalize_slug
 logger = logging.getLogger(__name__)
 
 
-def _page_shell(title: str, body: str) -> str:
-    """Wraps a body fragment into a minimal, self-contained, no-dependency HTML document."""
+_MARK_SVG = (
+    '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 16m-2 0a2 2 0 1 1 4 0'
+    'a5 5 0 1 1-10 0a8 8 0 1 1 16 0a11 11 0 1 1-22 0" fill="none" stroke="currentColor" '
+    'stroke-width="2.4" stroke-linecap="round"/></svg>'
+)
+
+
+def _page_shell(title: str, body: str, *, layout: str = "card") -> str:
+    """Wraps a body fragment into a minimal, self-contained, no-dependency HTML document.
+
+    Styled with the Confessa 03 Jade & Cloud tokens (docs/brand/BRAND.md), light and dark.
+    ``layout="chat"`` renders a branded header plus a full-height chat column.
+    """
     safe_title = html_escape(title)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -65,23 +76,40 @@ def _page_shell(title: str, body: str) -> str:
         '<meta name="robots" content="noindex">'
         f"<title>{safe_title}</title>"
         "<style>"
-        ":root{--jade:#2E706D;--jade-hover:#255c59;--cloud:#EEF3F1;--surf:#FBFDFC;--ink:#14201C}"
+        ":root{--jade:#2E706D;--jade-hover:#255C59;--cloud:#EEF3F1;--surf:#FBFDFC;--ink:#14201C;"
+        "--muted:#5E7169;--border:#CDD8D3;--on-jade:#FBFDFC;color-scheme:light dark}"
+        "@media (prefers-color-scheme:dark){:root{--jade:#4FB39B;--jade-hover:#7FCDB9;"
+        "--cloud:#0C1512;--surf:#13201C;--ink:#E7F0EC;--muted:#8AA096;--border:#3A4A43;"
+        "--on-jade:#0C1512}}"
         "body{font-family:'Hanken Grotesk',system-ui,-apple-system,Arial,sans-serif;margin:0;"
-        "min-height:100vh;display:flex;align-items:center;justify-content:center;"
-        "background:var(--cloud);color:var(--ink)}"
-        ".card{max-width:420px;padding:36px;background:var(--surf);border-radius:16px;"
-        "box-shadow:0 10px 30px rgba(20,32,28,.1);text-align:center}"
+        "min-height:100vh;display:flex;align-items:center;justify-content:center;font-size:16px;"
+        "background:radial-gradient(1200px 600px at 50% -10%,rgba(79,179,155,.18),transparent),"
+        "var(--cloud);color:var(--ink)}"
+        "body.chat{flex-direction:column;align-items:stretch;justify-content:flex-start;"
+        "height:100vh;box-sizing:border-box;padding:0 16px 16px}"
+        ".top{display:flex;align-items:center;gap:10px;max-width:760px;width:100%;"
+        "margin:0 auto;padding:18px 4px;box-sizing:border-box}"
+        ".mark{width:32px;height:32px;color:var(--jade);flex:none}"
+        ".word{font-family:'Fraunces','Instrument Serif',Georgia,serif;font-size:22px;"
+        "font-weight:600}"
+        ".tag{color:var(--muted);font-size:14px;margin-left:auto}"
+        ".stage{flex:1;min-height:0;width:100%}"
+        ".card{max-width:420px;margin:16px;padding:40px 36px;background:var(--surf);"
+        "border:1px solid var(--border);border-radius:26px;"
+        "box-shadow:0 20px 50px rgba(20,32,28,.1);text-align:center}"
+        ".card .mark{width:44px;height:44px;margin-bottom:12px}"
         "h1{font-family:'Fraunces','Instrument Serif',Georgia,serif;font-weight:600;"
         "letter-spacing:.2px;margin:0 0 10px;color:var(--ink)}"
-        "p{color:#415049;line-height:1.5}"
-        "input{width:100%;padding:12px;margin:12px 0;border:1px solid #cdd8d3;border-radius:10px;"
-        "box-sizing:border-box;font-size:15px}"
+        "p{color:var(--muted);line-height:1.5}"
+        "input{width:100%;padding:12px 14px;margin:12px 0;border:1px solid var(--border);"
+        "border-radius:14px;box-sizing:border-box;font-size:16px;min-height:44px;"
+        "background:var(--surf);color:var(--ink)}"
         "input:focus{outline:none;border-color:var(--jade)}"
-        "button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--jade);"
-        "color:var(--surf);font-size:15px;font-weight:500;cursor:pointer;"
+        "button{width:100%;padding:12px;border:0;border-radius:14px;background:var(--jade);"
+        "color:var(--on-jade);font-size:16px;font-weight:600;cursor:pointer;min-height:44px;"
         "transition:background .15s}"
         "button:hover{background:var(--jade-hover)}</style></head>"
-        f"<body>{body}</body></html>"
+        f'<body class="{html_escape(layout, quote=True)}">{body}</body></html>'
     )
 
 
@@ -89,7 +117,7 @@ def _render_not_activated_page() -> str:
     """Neutral screen for a disabled / unknown chat page."""
     return _page_shell(
         "Widget not activated",
-        '<div class="card"><h1>Widget not activated</h1>'
+        f'<div class="card">{_MARK_SVG}<h1>Widget not activated</h1>'
         "<p>This chat is currently unavailable.</p></div>",
     )
 
@@ -98,7 +126,7 @@ def _render_link_invalid_page() -> str:
     """Neutral screen for an invalid or expired magic link."""
     return _page_shell(
         "Link is invalid",
-        '<div class="card"><h1>Link is invalid</h1>'
+        f'<div class="card">{_MARK_SVG}<h1>Link is invalid</h1>'
         "<p>The link is expired or invalid. Please request a new sign-in link.</p></div>",
     )
 
@@ -106,7 +134,7 @@ def _render_link_invalid_page() -> str:
 def _render_magic_link_form(slug: str) -> str:
     """Private-mode screen: a single email field that requests a magic link."""
     body = (
-        '<div class="card"><h1>Sign in to chat</h1>'
+        f'<div class="card">{_MARK_SVG}<h1>Sign in to chat</h1>'
         "<p>Enter your email and we'll send you a sign-in link.</p>"
         '<form id="f"><input id="email" type="email" required '
         'placeholder="you@example.com">'
@@ -158,10 +186,14 @@ def _render_chat_page(slug: str, session_token: str | None) -> str:
         f' data-session-token="{html_escape(session_token, quote=True)}"' if session_token else ""
     )
     body = (
-        f'<rag-widget data-tenant-slug="{safe_slug}" data-open="true"{token_attr}></rag-widget>'
+        f'<header class="top">{_MARK_SVG}<span class="word">Confessa</span>'
+        '<span class="tag">A space where you can speak</span></header>'
+        '<main class="stage">'
+        f'<rag-widget data-tenant-slug="{safe_slug}" data-open="true" data-layout="page"'
+        f"{token_attr}></rag-widget></main>"
         f'<script src="/widget/v1.js{version_qs}"></script>'
     )
-    return _page_shell("Chat", body)
+    return _page_shell("Chat", body, layout="chat")
 
 
 class WidgetAPIApp:

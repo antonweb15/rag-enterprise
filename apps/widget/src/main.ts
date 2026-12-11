@@ -110,6 +110,45 @@ class RagWidgetElement extends HTMLElement {
           z-index: 999999;
         }
 
+        @media (prefers-color-scheme: dark) {
+          :host([data-layout="page"]) {
+            /* Jade & Cloud (dark) for the self-hosted full-screen chat page. */
+            --rag-primary: #4FB39B;
+            --rag-primary-hover: #7FCDB9;
+            --rag-bg: #13201C;
+            --rag-text: #E7F0EC;
+            --rag-border: #26332E;
+            --rag-msg-bot: #0C1512;
+            --rag-msg-user: #4FB39B;
+            --rag-msg-user-text: #0C1512;
+          }
+        }
+
+        /* Full-screen layout for the chat page: a centred column instead of a floating window. */
+        :host([data-layout="page"]) {
+          position: static;
+          display: block;
+          width: 100%;
+          max-width: 760px;
+          height: 100%;
+          margin: 0 auto;
+        }
+
+        :host([data-layout="page"]) .rag-launcher,
+        :host([data-layout="page"]) .rag-close-btn {
+          display: none;
+        }
+
+        :host([data-layout="page"]) .rag-window {
+          position: static;
+          width: 100%;
+          height: 100%;
+          max-width: none;
+          max-height: none;
+          border-radius: 26px;
+          box-shadow: 0 20px 50px rgba(20, 32, 28, 0.12);
+        }
+
         .rag-launcher {
           width: 56px;
           height: 56px;
