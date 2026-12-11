@@ -1020,7 +1020,7 @@ class BackofficeService:
         """True if the customer still owns at least one existing, active tenant installation.
 
         Used to decide churn on offboarding: with the ``1 customer : N tenants`` model a customer
-        is churned only once their LAST active installation is gone (deepseek-criticism Stage N 2).
+        is churned only once their LAST active installation is gone (drafts/deepseek-criticism.md Stage N 2).
         """
         tenant_ids = {
             tid
@@ -1360,7 +1360,7 @@ class BackofficeService:
     ) -> None:
         """Pauses (or resumes) a tenant WITHOUT terminating it.
 
-        A standalone, independently-audited suspend step (deepseek-criticism Stage N 8): toggles
+        A standalone, independently-audited suspend step (drafts/deepseek-criticism.md Stage N 8): toggles
         ``tenants.is_active`` so no new traffic is served, but keeps all data/objects intact.
         """
         with self._session_factory() as session, session.begin():
@@ -1445,7 +1445,7 @@ class BackofficeService:
             self._hard_delete_tenant(session, request.tenant_id)
             # Model is 1 customer : N tenants - churn the customer ONLY when this was their last
             # remaining active installation, otherwise terminating one tenant would wrongly churn
-            # a still-paying customer (deepseek-criticism Stage N 2).
+            # a still-paying customer (drafts/deepseek-criticism.md Stage N 2).
             customer_churned = False
             if customer_id is not None and not self._customer_has_active_installations(
                 session, customer_id
@@ -1470,7 +1470,7 @@ class BackofficeService:
             )
         # DB (incl. the surviving legal-deletion audit receipt) is now committed. Only then do we
         # run the irreversible external purge, so a DB-commit failure can never leave a live tenant
-        # pointing at already-deleted objects (deepseek-criticism Stage N 1).
+        # pointing at already-deleted objects (drafts/deepseek-criticism.md Stage N 1).
         storage_purged = False
         obs_deprovisioned = False
         purge_failures: list[str] = []
@@ -1525,7 +1525,7 @@ class BackofficeService:
 
         The snapshot read, the backend write and the ``tenant.backup`` audit all happen inside a
         single session so a durable backup can never be left without its audit record
-        (deepseek-criticism Stage N 10).
+        (drafts/deepseek-criticism.md Stage N 10).
         """
         now = self._clock()
         with self._session_factory() as session, session.begin():
@@ -1564,7 +1564,7 @@ class BackofficeService:
 
         Restoring over a tenant that still exists is REFUSED unless ``overwrite=True`` is passed
         explicitly, so an older backup can never silently destroy newer live data
-        (deepseek-criticism Stage N 12). Scope is DB-only: ``source_uri`` strings are restored but
+        (drafts/deepseek-criticism.md Stage N 12). Scope is DB-only: ``source_uri`` strings are restored but
         S3 objects / the Langfuse project are NOT re-created (see ``core/vendor_backoffice.md`` §5).
         """
         snapshot = self._backup_backend.load(backup_ref)

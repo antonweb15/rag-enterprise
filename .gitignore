@@ -106,28 +106,24 @@ logs/
 *.log
 langfuse_cache/
 
-# Local Drafts
-# NOTE: SPECIFICATION.md and IMPLEMENTATION_PLAN.md are key versioned documents
-# (the overview blueprint and the product execution plan); they are NOT ignored.
-# Below is only the vendor's internal review draft.
-deepseek-criticism.md
+# Local drafts and reviews (e.g. drafts/deepseek-criticism.md)
+# NOTE: SPECIFICATION.md and IMPLEMENTATION_PLAN.md are key versioned documents; NOT ignored.
+/drafts/
 
-# Vendor internal cloud deployment plan (do not publish)
-DEPLOYMENT_CLOUD_PLAN.md
+# Private ops docs (do not publish): ROLLBACK.md, URLS.md, BACKOFFICE.md,
+# DEPLOYMENT_CLOUD_PLAN.md, OPS-PRIVATE.md, brand-drafts/*.png
+/ops/private/
 
-# Internal URLs / access cheat-sheet (contains credentials — do not publish)
-URLS.md
+# Env files (keep only the example)
+.env.*
+!.env.example
 
-# Internal backoffice (vendor contour) access runbook (do not publish)
-BACKOFFICE.md
+# Server-side deploy state and pre-deploy DB dumps (scripts/deploy.sh)
+/.deploy/
+/backups/
 
-# Brand guide assets (style drafts)
-confessa-brand-guide.svg
-confessa-brand-guide.svg.png
-confessa-brand-guide.png
-confessa-brand-quiet.png
-confessa-brand-aura.png
-confessa-brand-final.png
+# Tool output / scratch
+.output.txt
 
-# All PNG drafts in the repo root
+# Stray images in the repo root
 /*.png

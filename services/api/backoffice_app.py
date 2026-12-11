@@ -619,7 +619,7 @@ class BackofficeAPIApp:
 
 
 # The module-level ASGI instance for `uvicorn services.api.backoffice_app:app`
-# (BACKOFFICE.md Step 1). The vendor contour binds to loopback only
+# (ops/private/BACKOFFICE.md Step 1). The vendor contour binds to loopback only
 # (backoffice_host/backoffice_port, default 127.0.0.1:8090) and is reached via an SSH tunnel;
 # it is NEVER published publicly and NEVER mounted together with the tenant admin panel.
 app = BackofficeAPIApp()

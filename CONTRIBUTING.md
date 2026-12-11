@@ -26,7 +26,7 @@ The following documents are intentionally kept in Russian by owner decision and 
 - `IMPLEMENTATION_PLAN.md` — internal planning document;
 - `core/EXPLANATORY_NOTE.md` — explanatory note.
 
-(`deepseek-criticism.md` is git-ignored and therefore not subject to the policy.)
+(`drafts/deepseek-criticism.md` is git-ignored and therefore not subject to the policy.)
 
 ## Tooling
 

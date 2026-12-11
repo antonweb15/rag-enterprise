@@ -1225,7 +1225,7 @@ class AdminService:
 
         Delegates to :func:`rag_core.licensing.hardware.compute_hardware_id` so the admin panel and
         the Stage K ``Ed25519LicenseValidator`` derive the *same* ``hardware_id`` for the same host
-        (`deepseek-criticism.md` Step K §🟠5) instead of two divergent ``sha256`` recipes.
+        (`drafts/deepseek-criticism.md` Step K §🟠5) instead of two divergent ``sha256`` recipes.
         """
         from rag_core.licensing.hardware import compute_hardware_id
 

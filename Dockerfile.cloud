@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # ---------------------------------------------------------------------------
-# SaaS-cloud image (vendor-operated runtime) - DEPLOYMENT_CLOUD_PLAN.md §3/§4,
-# deepseek-criticism.md "final checklist" items 4-5.
+# SaaS-cloud image (vendor-operated runtime) - ops/private/DEPLOYMENT_CLOUD_PLAN.md §3/§4,
+# drafts/deepseek-criticism.md "final checklist" items 4-5.
 #
 # Why a separate Dockerfile from the Box `Dockerfile`:
 #   - The Box image compiles the core into .so and ships WITHOUT the heavy `ingestion`/`retrieval`

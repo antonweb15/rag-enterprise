@@ -1,5 +1,5 @@
-# SaaS-cloud production stack (vendor-operated) - DEPLOYMENT_CLOUD_PLAN.md §4,
-# deepseek-criticism.md "final checklist" items 1/5/11/12.
+# SaaS-cloud production stack (vendor-operated) - ops/private/DEPLOYMENT_CLOUD_PLAN.md §4,
+# drafts/deepseek-criticism.md "final checklist" items 1/5/11/12.
 #
 # Differences from the local docker-compose.yml (which is a dev replica):
 #   - NO local postgres-pgvector: in the cloud the database is managed Supabase (POSTGRES_DSN /
@@ -21,15 +21,13 @@
 #
 # Automated deploy (.github/workflows/deploy-cloud.yml, Variant A): the cloud image is built on
 # GitHub runners and pushed to GHCR; the VPS only PULLs it. Pin which image runs via CLOUD_IMAGE
-# (defaults to the floating `cloud-latest`); the deploy pins the exact commit as
-# ghcr.io/<owner>/<repo>:cloud-<sha>. Roll back by setting CLOUD_IMAGE to a previous cloud-<sha>
-# tag in .env and running `docker compose -f docker-compose.prod.yml pull && up -d`.
+# (REQUIRED, no floating default); scripts/deploy.sh pins the exact commit as
+# ghcr.io/<owner>/<repo>:cloud-<sha>. Roll back with `./scripts/rollback.sh` (docs/ops/RUNBOOK.md).
 
 x-cloud-image: &cloud-image
   # Pre-built image pulled from GHCR (no `build:` here - the VPS never builds the heavy ML stack).
-  # The shell env (set by the deploy job to cloud-<sha>) overrides the .env value for the exact
-  # commit; a manual run without it falls back to .env / the floating cloud-latest tag.
-  image: ${CLOUD_IMAGE:-ghcr.io/antonweb15/rag-enterprise:cloud-latest}
+  # Set by scripts/deploy.sh / rollback.sh to cloud-<sha>; compose fails fast when it is unset.
+  image: ${CLOUD_IMAGE:?set CLOUD_IMAGE=ghcr.io/antonweb15/rag-enterprise:cloud-<sha> (scripts/deploy.sh)}
   env_file: .env
   restart: unless-stopped
 

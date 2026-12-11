@@ -1,7 +1,7 @@
 """Static contract tests for the SaaS-cloud reverse proxy and compose config (no runtime needed).
 
 Guards the deployment-review findings for commit ``c24ca1c`` (the "c24ca1c
-modernization review" in deepseek-criticism.md):
+modernization review" in drafts/deepseek-criticism.md):
 
 - the per-tenant admin contour must NOT rely on the invalid ``*-admin.<domain>`` wildcard (a
   literal host with ``*`` inside a label never matches in Caddy); routing is done with a host
@@ -15,6 +15,7 @@ These tests never start Caddy/Docker and always run in CI.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -144,4 +145,36 @@ def test_deploy_workflow_syncs_all_disk_mounted_infra_files() -> None:
 def test_deploy_workflow_force_recreates_caddy_to_reload_config() -> None:
     # A plain `up -d` leaves an unchanged caddy container running with the stale bind-mount view;
     # force-recreating it makes the freshly synced Caddyfile / landing take effect.
-    assert "--force-recreate caddy" in _deploy_workflow()
+    # Moved from the workflow into scripts/_deploy_lib.sh (used by deploy.sh and rollback.sh).
+    lib = (PROJECT_ROOT / "scripts" / "_deploy_lib.sh").read_text(encoding="utf-8")
+    assert "--force-recreate caddy" in lib
+    assert "./scripts/deploy.sh" in _deploy_workflow()
+
+
+ROOT = PROJECT_ROOT
+
+
+def test_prod_compose_has_no_floating_image_default() -> None:
+    text = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "cloud-latest}" not in text
+    assert "${CLOUD_IMAGE:?" in text
+
+
+def test_deploy_and_rollback_scripts_exist_and_executable() -> None:
+    for name in ("deploy.sh", "rollback.sh"):
+        script = ROOT / "scripts" / name
+        assert script.is_file(), name
+        assert os.access(script, os.X_OK), f"{name} is not executable"
+    assert (ROOT / "scripts" / "_deploy_lib.sh").is_file()
+
+
+def test_deploy_workflow_uses_deploy_script_and_syncs_it() -> None:
+    text = _deploy_workflow()
+    assert './scripts/deploy.sh "${{ steps.img.outputs.sha }}"' in text
+    assert "scripts/rollback.sh" in text and "scripts/_deploy_lib.sh" in text
+
+
+def test_private_ops_dirs_are_gitignored() -> None:
+    text = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    for rule in ("/ops/private/", "/drafts/", "/.deploy/", ".env.*", "!.env.example"):
+        assert rule in text.splitlines(), rule

@@ -2,7 +2,7 @@
 
 ## 1. Subsystem purpose and boundaries
 
-The **License Server** is the **server half of the vendor's licensing model**: issuance, revocation, receiving heartbeats and publishing the certificate revocation list (CRL). Previously the specs contained only client-side validation (`BaseLicenseValidator`) and the master-server URL (`license_server_url`) — the server itself was missing (noted in `deepseek-criticism.md` §8). This document fills in the missing half.
+The **License Server** is the **server half of the vendor's licensing model**: issuance, revocation, receiving heartbeats and publishing the certificate revocation list (CRL). Previously the specs contained only client-side validation (`BaseLicenseValidator`) and the master-server URL (`license_server_url`) — the server itself was missing (noted in `drafts/deepseek-criticism.md` §8). This document fills in the missing half.
 
 **Delineation from the existing parts:**
 
@@ -68,7 +68,7 @@ The contract is defined in [`modules_spec.md`](./modules_spec.md):
 
 ## 5. Hardware fingerprint and re-activation
 
-- The current `hardware_id = sha256(cpu_id + mac)` is **unreliable** in Docker/K8s/VM (noted in `deepseek-criticism.md` §11-13). A composite fingerprint with several signals and a match threshold is recommended, as well as an explicit **re-activation** path (`/licenses/reactivate`) with an audit and a change limit.
+- The current `hardware_id = sha256(cpu_id + mac)` is **unreliable** in Docker/K8s/VM (noted in `drafts/deepseek-criticism.md` §11-13). A composite fingerprint with several signals and a match threshold is recommended, as well as an explicit **re-activation** path (`/licenses/reactivate`) with an audit and a change limit.
 - For `airgap_enterprise` the `.key` file is issued bound to `hardware_id`; re-activation on new hardware is done through the vendor (from the backoffice or a future-wave customer portal).
 
 ---

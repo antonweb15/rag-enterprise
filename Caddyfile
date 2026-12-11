@@ -1,5 +1,5 @@
-# SaaS-cloud reverse proxy (Caddy 2) - DEPLOYMENT_CLOUD_PLAN.md §4,
-# deepseek-criticism.md "final checklist" item 1 (tenant routing + on-demand TLS, no wildcard).
+# SaaS-cloud reverse proxy (Caddy 2) - ops/private/DEPLOYMENT_CLOUD_PLAN.md §4,
+# drafts/deepseek-criticism.md "final checklist" item 1 (tenant routing + on-demand TLS, no wildcard).
 #
 # Routing model (apex + per-tenant subdomains of {$CADDY_DOMAIN}, default confessa.by):
 #   <domain> (apex)          -> static landing  (file_server; no login form, no admin-api)

@@ -35,7 +35,8 @@ venv/
 # Tests, docs and internal drafts are not part of the runtime artifact.
 tests/
 core/
-deepseek-criticism.md
+drafts/
+ops/private/
 IMPLEMENTATION_PLAN.md
 SPECIFICATION.md
 CONTRIBUTING.md

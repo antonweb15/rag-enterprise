@@ -61,3 +61,8 @@ The full architectural specification and design contracts are fixed in the [`cor
 - [**`core/storage_schema.md`**](./core/storage_schema.md) — Supabase DDL migrations, the RRF SQL function, RLS policies.
 - [**`core/modules_spec.md`**](./core/modules_spec.md) — Python/Pydantic V2 contracts, provider interfaces and Taskiq tasks.
 - [**`core/eval_and_ops.md`**](./core/eval_and_ops.md) — the RAGAS testing procedure, Langfuse tracing, Docker and GitHub Actions CI/CD.
+
+## Operations & brand
+
+- [`docs/ops/RUNBOOK.md`](docs/ops/RUNBOOK.md) — prod deploy, post-deploy checks, one-command rollback, backups.
+- [`docs/brand/BRAND.md`](docs/brand/BRAND.md) — palettes, typography, tenant branding.

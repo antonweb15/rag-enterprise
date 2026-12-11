@@ -1,6 +1,6 @@
 name: Deploy Cloud
 
-# SaaS-cloud continuous deploy (DEPLOYMENT_CLOUD_PLAN.md §4 / §7, "Variant A": build on the
+# SaaS-cloud continuous deploy (ops/private/DEPLOYMENT_CLOUD_PLAN.md §4 / §7, "Variant A": build on the
 # GitHub runners -> push to the private GHCR -> the VPS only PULLs). The heavy ML stack
 # (torch CPU-only, FlagEmbedding/bge-m3, FlashRank, pg-client-17, uvicorn) is baked into the
 # Dockerfile.cloud image, so NOTHING is copied/installed on the server by hand.
@@ -116,7 +116,7 @@ jobs:
           # NOTE: drone-scp expects a COMMA-SEPARATED list here. A YAML `|` block (newline-separated)
           # makes it tar a single bogus path -> "tar: empty archive" / the step fails in ~45s and the
           # SSH deploy below never runs. Keep these comma-separated on one line.
-          source: "docker-compose.prod.yml,Caddyfile,apps/landing"
+          source: "docker-compose.prod.yml,Caddyfile,apps/landing,scripts/deploy.sh,scripts/rollback.sh,scripts/_deploy_lib.sh"
           target: /opt/rag
           overwrite: true
 
@@ -137,10 +137,7 @@ jobs:
             echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             # Pin the exact commit for this deploy (overrides .env for this shell only); prod thus
             # runs the immutable cloud-<sha> image, not the floating cloud-latest.
-            export CLOUD_IMAGE="${{ steps.img.outputs.sha }}"
-            docker compose -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.prod.yml up -d
-            # Re-read the just-synced Caddyfile / apps/landing bind-mounts (an unchanged caddy
-            # service is otherwise left running with the stale config view).
-            docker compose -f docker-compose.prod.yml up -d --force-recreate caddy
-            docker image prune -f
+            # scripts/deploy.sh: pre-deploy DB dump, pull & up -d, health wait, and automatic
+            # rollback to .deploy/previous on failure (docs/ops/RUNBOOK.md).
+            chmod +x scripts/deploy.sh scripts/rollback.sh
+            ./scripts/deploy.sh "${{ steps.img.outputs.sha }}"

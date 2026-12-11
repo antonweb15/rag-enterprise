@@ -14,7 +14,7 @@ Key decisions honoured here:
   (`§2 p.3`).
 * **Fail-closed heartbeats** - a heartbeat for an unknown/never-issued license id, or a
   ``hardware_id`` that does not match the issued binding, is rejected (clone signal)
-  (`deepseek-criticism.md` Step K §🔴3).
+  (`drafts/deepseek-criticism.md` Step K §🔴3).
 * **Signed CRL** - revocation is published as a snapshot SIGNED with the same offline key so the
   client can verify it before applying (`§6`).
 * **Re-activation** - hardware changes are handled by an audited, rate-limited re-activation path
