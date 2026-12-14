@@ -186,8 +186,10 @@ class S3ObjectStorage(BaseObjectStorage):
 
     async def delete(self, tenant_id: UUID, key: str) -> None:
         object_key = self._object_key(tenant_id, key)
-        self._get_client().delete_object(  # type: ignore[attr-defined]
-            Bucket=self._bucket, Key=object_key
+        await asyncio.to_thread(
+            self._get_client().delete_object,  # type: ignore[attr-defined]
+            Bucket=self._bucket,
+            Key=object_key,
         )
 
     async def list(self, tenant_id: UUID, prefix: str = "", limit: int = 1000) -> list[str]:

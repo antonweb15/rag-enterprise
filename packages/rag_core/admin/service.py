@@ -800,7 +800,7 @@ class AdminService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> None:
-        await asyncio.to_thread(
+        source_uri = await asyncio.to_thread(
             self._delete_document_sync,
             tenant_id,
             document_id,
@@ -809,6 +809,13 @@ class AdminService:
             ip_address,
             user_agent,
         )
+        if source_uri:
+            try:
+                await self.storage.delete(tenant_id, source_uri)
+            except Exception:
+                logger.warning(
+                    "Failed to delete object %s from storage", source_uri, exc_info=True
+                )
 
     def _delete_document_sync(
         self,
@@ -818,7 +825,7 @@ class AdminService:
         actor_email: str | None,
         ip_address: str | None,
         user_agent: str | None,
-    ) -> None:
+    ) -> str | None:
         with self._session_factory() as session, session.begin():
             doc = session.execute(
                 select(models.Document).where(
@@ -829,6 +836,7 @@ class AdminService:
             if not doc:
                 raise ValueError(f"Document {document_id} not found")
 
+            source_uri: str | None = doc.source_uri
             session.delete(doc)
             self._record_audit_sync(
                 session=session,
@@ -841,6 +849,7 @@ class AdminService:
                 ip_address=ip_address,
                 user_agent=user_agent,
             )
+        return source_uri
 
     async def reindex_document(
         self,
