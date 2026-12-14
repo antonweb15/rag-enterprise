@@ -43,7 +43,7 @@ if [[ "$WITH_DB" == 1 ]]; then
 fi
 
 log "rollback start ${CURRENT:-unknown} -> $TARGET (with_db=$WITH_DB)"
-if compose_up "$TARGET" && wait_healthy; then
+if compose_pull "$TARGET" && compose_up "$TARGET" && wait_healthy; then
   [[ -n "$CURRENT" && "$CURRENT" != "$TARGET" ]] && echo "$CURRENT" > "$STATE_DIR/previous"
   echo "$TARGET" > "$STATE_DIR/current"
   log "rollback OK $TARGET"

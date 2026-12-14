@@ -25,6 +25,13 @@ if [[ "$CURRENT" == "$IMAGE" ]]; then
   log "deploy $IMAGE: already current, re-applying"
 fi
 
+# Pull first: if the image can't be fetched, running containers are left untouched (no rollback).
+ensure_disk_space || { log "deploy ABORTED $IMAGE: low disk, nothing changed"; exit 1; }
+if ! compose_pull "$IMAGE"; then
+  log "deploy ABORTED $IMAGE: pull failed, nothing changed"
+  exit 1
+fi
+
 if [[ "$DUMP" == 1 ]]; then
   db_dump "pre-$(tag_of "$IMAGE")"
   echo "$DUMP_DIR/pre-$(tag_of "$IMAGE").sql.gz" > "$STATE_DIR/last_dump"
@@ -43,7 +50,7 @@ fi
 log "deploy FAILED $IMAGE"
 if [[ -n "$CURRENT" && "$CURRENT" != "$IMAGE" ]]; then
   log "auto-rollback to $CURRENT"
-  compose_up "$CURRENT" && wait_healthy && log "auto-rollback OK $CURRENT" \
+  compose_pull "$CURRENT" && compose_up "$CURRENT" && wait_healthy && log "auto-rollback OK $CURRENT" \
     || log "auto-rollback FAILED $CURRENT - manual action required (ops/private/ROLLBACK.md)"
 else
   log "no previous image to roll back to - manual action required"

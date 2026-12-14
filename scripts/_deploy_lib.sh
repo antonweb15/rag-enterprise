@@ -16,9 +16,32 @@ tag_of() { echo "${1##*:}"; }
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
+MIN_FREE_GB="${MIN_FREE_GB:-5}"
+KEEP_DUMPS="${KEEP_DUMPS:-5}"
+
+free_gb() { df -Pk / | awk 'NR==2 {print int($4/1024/1024)}'; }
+
+# Frees docker space before pulling; fails if still below MIN_FREE_GB.
+ensure_disk_space() {
+  local free
+  free="$(free_gb)"
+  if (( free < MIN_FREE_GB )); then
+    log "low disk: ${free}GB free, pruning docker"
+    docker image prune -af >/dev/null || true
+    docker builder prune -af >/dev/null || true
+    free="$(free_gb)"
+  fi
+  (( free >= MIN_FREE_GB )) || { log "not enough disk space: ${free}GB < ${MIN_FREE_GB}GB"; return 1; }
+}
+
+compose_pull() {
+  export CLOUD_IMAGE="$1"
+  compose pull
+}
+
 compose_up() {
   export CLOUD_IMAGE="$1"
-  compose pull && compose up -d \
+  compose up -d \
     && compose up -d --force-recreate caddy
 }
 
@@ -51,8 +74,8 @@ db_dump() {
   log "db dump -> $file"
   docker run --rm --network host -e PGURL="$(pg_url)" "$PG_IMAGE" \
     sh -c 'pg_dump --no-owner --no-privileges --clean --if-exists "$PGURL"' | gzip > "$file"
-  # keep the 10 most recent deploy dumps
-  ls -1t "$DUMP_DIR"/*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
+  # keep the KEEP_DUMPS most recent deploy dumps
+  ls -1t "$DUMP_DIR"/*.sql.gz 2>/dev/null | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f
 }
 
 db_restore() {
