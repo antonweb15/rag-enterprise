@@ -88,6 +88,7 @@ from rag_core.contracts.models import (
 from rag_core.contracts.settings import Settings
 from rag_core.db import models as orm
 from rag_core.db.session import SessionFactory, build_session_factory
+from rag_core.ingestion.object_storage import build_object_storage
 from rag_core.tenancy.resolver import normalize_slug
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,7 @@ class AdminAPIApp:
             enqueuer = build_task_enqueuer(self.settings.postgres_dsn)
         self.service = admin_service or AdminService(
             session_factory=self.session_factory,
-            object_storage=object_storage,
+            object_storage=object_storage or build_object_storage(self.settings),
             settings=self.settings,
             enqueue_ingest=enqueuer,
         )
@@ -1305,7 +1306,9 @@ class AdminAPIApp:
         policy = await asyncio.to_thread(self._upload_policy, tenant_id)
         max_bytes = policy.max_bytes
         request_limit = policy.platform_limit_mb * MB + MB
-        raw = await self._read_body(receive, limit=request_limit)
+        declared = headers.get("content-length", "")
+        too_large = declared.isdigit() and int(declared) > request_limit
+        raw = None if too_large else await self._read_body(receive, limit=request_limit)
         if raw is None:
             await self._send_upload_error(
                 send,
@@ -1378,6 +1381,17 @@ class AdminAPIApp:
                 )
             except Exception as exc:
                 logger.exception("upload failed tenant=%s file=%s", tenant_id, file_name)
+                if isinstance(exc, OSError):
+                    results.append(
+                        _upload_err(
+                            file_name,
+                            502,
+                            "storage_error",
+                            "File storage is unavailable. Please try again later "
+                            "or contact the platform administrator.",
+                        )
+                    )
+                    continue
                 message = str(exc) or type(exc).__name__
                 results.append(_upload_err(file_name, 502, "upload_failed", message))
                 continue
@@ -1430,7 +1444,8 @@ class AdminAPIApp:
         await self._send_json(send, {"error": message, "code": code}, status=status)
 
     async def _read_body(self, receive: Callable[[], Any], limit: int) -> bytes | None:
-        body = b""
+        # bytearray appends in amortised O(1); ``bytes +=`` re-copied the whole buffer per chunk.
+        body = bytearray()
         while True:
             message = await receive()
             chunk: bytes = message.get("body", b"")
@@ -1438,7 +1453,7 @@ class AdminAPIApp:
             if len(body) > limit:
                 return None
             if not message.get("more_body", False):
-                return body
+                return bytes(body)
 
     # -------------------------------------------------------------------------
     # SSE Live Ingest Stream

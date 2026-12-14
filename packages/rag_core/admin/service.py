@@ -73,7 +73,7 @@ from rag_core.contracts.models import (
 )
 from rag_core.contracts.settings import Settings
 from rag_core.db import models
-from rag_core.ingestion.object_storage import LocalObjectStorage
+from rag_core.ingestion.object_storage import build_object_storage
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ class AdminService:
         self._session_factory = session_factory
         self.enqueue_ingest = enqueue_ingest
         self.settings = settings or Settings()
-        self.storage = object_storage or LocalObjectStorage(self.settings.object_storage_local_root)
+        self.storage = object_storage or build_object_storage(self.settings)
         self.embedder = embedder
         self.retriever = retriever
 
