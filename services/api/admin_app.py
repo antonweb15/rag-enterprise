@@ -277,7 +277,7 @@ class AdminAPIApp:
             raise AuthError("Invalid user ID in session", status_code=401) from exc
 
         # Strict DB lookup (fail-closed, never synthesize superuser)
-        user = self.service.get_admin_user_sync(user_id)
+        user = await asyncio.to_thread(self.service.get_admin_user_sync, user_id)
         if user is None:
             raise AuthError("Admin user no longer exists or was deleted", status_code=401)
         if not user.is_active:
@@ -538,7 +538,7 @@ class AdminAPIApp:
         if method == "GET" and path == "/api/v1/admin/events/ingest":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
             tenant_id = user.tenant_id or uuid4()
-            await self._handle_sse_stream(send, tenant_id)
+            await self._handle_sse_stream(send, tenant_id, receive)
             return
 
         # License management (§6, §8)
@@ -1459,7 +1459,10 @@ class AdminAPIApp:
     # SSE Live Ingest Stream
     # -------------------------------------------------------------------------
     async def _handle_sse_stream(
-        self, send: Callable[[dict[str, Any]], Any], tenant_id: UUID
+        self,
+        send: Callable[[dict[str, Any]], Any],
+        tenant_id: UUID,
+        receive: Callable[[], Any] | None = None,
     ) -> None:
         await send(
             {
@@ -1474,14 +1477,49 @@ class AdminAPIApp:
             }
         )
 
-        async for chunk in self.service.stream_ingest_events(tenant_id, poll_interval=1.5):
-            await send(
-                {
-                    "type": "http.response.body",
-                    "body": chunk.encode("utf-8"),
-                    "more_body": True,
-                }
-            )
+        # Stop the stream as soon as the client disconnects; otherwise the generator
+        # (LISTEN connection + periodic DB polling) lives forever and starves pools.
+        disconnected = asyncio.Event()
+
+        async def _watch_disconnect() -> None:
+            if receive is None:
+                return
+            while True:
+                message = await receive()
+                if message.get("type") == "http.disconnect":
+                    disconnected.set()
+                    return
+
+        watcher = asyncio.create_task(_watch_disconnect())
+        gen = self.service.stream_ingest_events(tenant_id, poll_interval=1.5)
+        try:
+            while not disconnected.is_set():
+                next_chunk = asyncio.ensure_future(gen.__anext__())
+                disconnect_wait = asyncio.ensure_future(disconnected.wait())
+                done, _ = await asyncio.wait(
+                    {next_chunk, disconnect_wait}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if next_chunk not in done:
+                    next_chunk.cancel()
+                    break
+                disconnect_wait.cancel()
+                try:
+                    chunk = next_chunk.result()
+                except StopAsyncIteration:
+                    break
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": chunk.encode("utf-8"),
+                        "more_body": True,
+                    }
+                )
+        finally:
+            watcher.cancel()
+            try:
+                await gen.aclose()
+            except (RuntimeError, asyncio.CancelledError):
+                pass
 
     # -------------------------------------------------------------------------
     # Static SPA file distribution with Path Traversal Protection
