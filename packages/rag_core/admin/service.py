@@ -690,7 +690,9 @@ class AdminService:
         try:
             await self.enqueue_ingest(tenant_id, storage_ref, content_hash, access_level)
         except Exception as exc:
-            logger.exception("failed to enqueue ingest for tenant=%s ref=%s", tenant_id, storage_ref)
+            logger.exception(
+                "failed to enqueue ingest for tenant=%s ref=%s", tenant_id, storage_ref
+            )
             await asyncio.to_thread(
                 self._mark_failed_sync, tenant_id, content_hash, f"enqueue failed: {exc}"
             )

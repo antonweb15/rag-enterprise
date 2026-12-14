@@ -25,11 +25,15 @@ def _multipart(files: list[tuple[str, bytes]], access_level: str = "1") -> bytes
     out = b""
     for name, data in files:
         out += (
-            f"--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"files\"; "
-            f"filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-        ).encode() + data + b"\r\n"
+            (
+                f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="files"; '
+                f'filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+            ).encode()
+            + data
+            + b"\r\n"
+        )
     out += (
-        f"--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"access_level\"\r\n\r\n"
+        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="access_level"\r\n\r\n'
         f"{access_level}\r\n--{BOUNDARY}--\r\n"
     ).encode()
     return out

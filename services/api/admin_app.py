@@ -80,7 +80,20 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_MB = 50
 ALLOWED_UPLOAD_EXTENSIONS = frozenset(
-    {".pdf", ".docx", ".doc", ".txt", ".md", ".html", ".htm", ".xlsx", ".csv", ".pptx", ".rtf", ".json"}
+    {
+        ".pdf",
+        ".docx",
+        ".doc",
+        ".txt",
+        ".md",
+        ".html",
+        ".htm",
+        ".xlsx",
+        ".csv",
+        ".pptx",
+        ".rtf",
+        ".json",
+    }
 )
 
 
@@ -113,7 +126,8 @@ def _parse_upload(raw: bytes, content_type: str) -> tuple[list[tuple[str, bytes,
         for part in msg.iter_parts():
             name = part.get_param("name", header="content-disposition")
             filename = part.get_filename()
-            data = part.get_payload(decode=True) or b""
+            payload = part.get_payload(decode=True)
+            data = payload if isinstance(payload, bytes) else b""
             if filename is not None:
                 files.append((filename, data, part.get_content_type()))
             elif name == "access_level":
@@ -124,7 +138,8 @@ def _parse_upload(raw: bytes, content_type: str) -> tuple[list[tuple[str, bytes,
         raise ValueError("JSON body must be an object")
     content_b64 = body.get("content_b64") or ""
     content = base64.b64decode(content_b64, validate=True) if content_b64 else b""
-    files = [(str(body.get("file_name") or "unnamed.bin"), content, str(body.get("mime_type") or ""))]
+    file_name = str(body.get("file_name") or "unnamed.bin")
+    files = [(file_name, content, str(body.get("mime_type") or ""))]
     access_val = body.get("access_level")
     return files, None if access_val is None else str(access_val)
 
@@ -1324,14 +1339,15 @@ class AdminAPIApp:
                 results.append(_upload_err(file_name, 502, "upload_failed", message))
                 continue
             results.append(
-                {"file_name": file_name, "status": "ok", "document": doc_item.model_dump(mode="json")}
+                {
+                    "file_name": file_name,
+                    "status": "ok",
+                    "document": doc_item.model_dump(mode="json"),
+                }
             )
 
         ok = [r for r in results if r["status"] == "ok"]
-        if ok:
-            status = 201
-        else:
-            status = int(results[0]["http_status"])
+        status = 201 if ok else int(results[0]["http_status"])
         payload: dict[str, Any] = {"results": results}
         if len(results) == 1 and ok:
             payload.update(ok[0]["document"])  # backwards-compatible single-document shape
@@ -1349,7 +1365,8 @@ class AdminAPIApp:
         body = b""
         while True:
             message = await receive()
-            body += message.get("body", b"")
+            chunk: bytes = message.get("body", b"")
+            body += chunk
             if len(body) > limit:
                 return None
             if not message.get("more_body", False):

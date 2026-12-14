@@ -123,7 +123,7 @@ def build_task_enqueuer(postgres_dsn: str) -> IngestEnqueuer:
             broker = build_broker(postgres_dsn)
             await broker.startup()
             state["broker"] = broker
-        from taskiq.kicker import AsyncKicker
+        from taskiq.kicker import AsyncKicker  # type: ignore[import-not-found,unused-ignore]
 
         await AsyncKicker(
             task_name=PROCESS_DOCUMENT_TASK_NAME, broker=state["broker"], labels={}
