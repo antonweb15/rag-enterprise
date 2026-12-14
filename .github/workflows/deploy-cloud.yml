@@ -106,12 +106,29 @@ jobs:
       # compose topology would NEVER reach prod (the image pull alone does not carry them), which is
       # exactly why the apex title page previously did not appear. `.env` is deliberately NOT copied
       # (it is gitignored and lives only on the server); the hfcache/backups volumes are untouched.
+      # Transient network blips / a rebooting VPS made scp fail with "dial tcp :22: i/o timeout".
+      # Wait (with retries) until SSH answers before touching the server; nothing changes otherwise.
+      - name: Wait for VPS SSH to be reachable
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          for i in $(seq 1 10); do
+            if timeout 10 bash -c "</dev/tcp/${VPS_HOST}/22" 2>/dev/null; then
+              echo "SSH reachable (attempt $i)"; exit 0
+            fi
+            echo "SSH not reachable (attempt $i/10), retrying in 30s"; sleep 30
+          done
+          echo "::error::VPS port 22 unreachable after 10 attempts - check the server/firewall/fail2ban"
+          exit 1
+
       - name: Sync disk-mounted infra files to the VPS (Caddyfile, landing, compose)
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          timeout: 60s
+          command_timeout: 10m
           # Paths are preserved relative to the repo root, so they land as /opt/rag/<path>.
           # NOTE: drone-scp expects a COMMA-SEPARATED list here. A YAML `|` block (newline-separated)
           # makes it tar a single bogus path -> "tar: empty archive" / the step fails in ~45s and the
@@ -131,6 +148,8 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          timeout: 60s
+          command_timeout: 30m
           script: |
             set -euo pipefail
             cd /opt/rag
