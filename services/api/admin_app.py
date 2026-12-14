@@ -1493,6 +1493,13 @@ class AdminAPIApp:
         mime_type = mime_type or "application/octet-stream"
 
         content = target_file.read_bytes()
+        # Vite emits content-hashed files under assets/ -> safe to cache forever. index.html
+        # must always be revalidated, otherwise browsers/Cloudflare keep serving the old
+        # bundle after a deploy.
+        if target_file.parent == (dist_dir / "assets").resolve():
+            cache_control = b"public, max-age=31536000, immutable"
+        else:
+            cache_control = b"no-cache, no-store, must-revalidate"
         await send(
             {
                 "type": "http.response.start",
@@ -1500,6 +1507,7 @@ class AdminAPIApp:
                 "headers": [
                     [b"content-type", mime_type.encode("ascii")],
                     [b"content-length", str(len(content)).encode("ascii")],
+                    [b"cache-control", cache_control],
                 ],
             }
         )
