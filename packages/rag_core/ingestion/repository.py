@@ -28,7 +28,8 @@ from typing import Any
 from uuid import UUID
 
 from pgvector import SparseVector
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from rag_core.contracts.models import ChildChunk as DomainChildChunk
@@ -96,6 +97,64 @@ class SqlAlchemyIngestRepository(BaseIngestRepository):
     ) -> None:
         await asyncio.to_thread(self._save_document_sync, document, parents, children)
 
+    async def claim_document(self, document: RawDocument) -> UUID | None:
+        return await asyncio.to_thread(self._claim_document_sync, document)
+
+    def _claim_document_sync(self, document: RawDocument) -> UUID | None:
+        doc = models.Document
+        with self._session_factory() as session, session.begin():
+            # Atomic PENDING/FAILED -> PROCESSING: only one worker wins the row.
+            claimed = session.execute(
+                update(doc)
+                .where(
+                    doc.tenant_id == document.tenant_id,
+                    doc.content_hash == document.content_hash,
+                    doc.status.in_(("pending", "failed")),
+                )
+                .values(status="processing", error_message=None)
+                .returning(doc.id)
+            ).scalar_one_or_none()
+            if claimed is not None:
+                return claimed
+            exists = session.execute(
+                select(doc.id).where(
+                    doc.tenant_id == document.tenant_id,
+                    doc.content_hash == document.content_hash,
+                )
+            ).first()
+            if exists is not None:  # already indexed or being processed by another worker
+                return None
+        # No row yet (file-watcher path): create it as PROCESSING.
+        try:
+            with self._session_factory() as session, session.begin():
+                session.add(
+                    doc(
+                        id=document.id,
+                        tenant_id=document.tenant_id,
+                        source_type=document.source_type,
+                        source_uri=document.source_uri,
+                        content_hash=document.content_hash,
+                        status="processing",
+                        language=document.language,
+                        access_level=int(document.access_level),
+                        doc_metadata=dict(document.metadata),
+                    )
+                )
+        except IntegrityError:  # concurrent insert of the same hash won
+            return None
+        return document.id
+
+    async def mark_failed(self, document_id: UUID, message: str) -> None:
+        await asyncio.to_thread(self._mark_failed_sync, document_id, message)
+
+    def _mark_failed_sync(self, document_id: UUID, message: str) -> None:
+        with self._session_factory() as session, session.begin():
+            session.execute(
+                update(models.Document)
+                .where(models.Document.id == document_id)
+                .values(status="failed", error_message=message[:2000])
+            )
+
     def _save_document_sync(
         self,
         document: RawDocument,
@@ -103,19 +162,32 @@ class SqlAlchemyIngestRepository(BaseIngestRepository):
         children: list[DomainChildChunk],
     ) -> None:
         with self._session_factory() as session, session.begin():
-            session.add(
-                models.Document(
-                    id=document.id,
-                    tenant_id=document.tenant_id,
-                    source_type=document.source_type,
-                    source_uri=document.source_uri,
-                    content_hash=document.content_hash,
-                    status="indexed",
-                    language=document.language,
-                    access_level=int(document.access_level),
-                    doc_metadata=dict(document.metadata),
+            existing = session.get(models.Document, document.id)
+            if existing is None:
+                session.add(
+                    models.Document(
+                        id=document.id,
+                        tenant_id=document.tenant_id,
+                        source_type=document.source_type,
+                        source_uri=document.source_uri,
+                        content_hash=document.content_hash,
+                        status="indexed",
+                        language=document.language,
+                        access_level=int(document.access_level),
+                        doc_metadata=dict(document.metadata),
+                    )
                 )
-            )
+            else:
+                # Reuse the row created by the admin upload / claim; drop stale chunks (children
+                # cascade from parents) and keep upload metadata such as size_bytes.
+                session.execute(
+                    delete(models.ParentChunk).where(models.ParentChunk.document_id == document.id)
+                )
+                existing.status = "indexed"
+                existing.error_message = None
+                existing.access_level = int(document.access_level)
+                existing.doc_metadata = {**(existing.doc_metadata or {}), **document.metadata}
+            session.flush()
             for parent in parents:
                 session.add(
                     models.ParentChunk(

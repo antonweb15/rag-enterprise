@@ -62,6 +62,19 @@ class BaseIngestRepository(ABC):
     async def document_exists(self, tenant_id: UUID, content_hash: str) -> bool:
         """Idempotency check: True if a document with this content hash is already indexed."""
 
+    async def claim_document(self, document: RawDocument) -> UUID | None:
+        """Atomically takes the document for processing; returns its id or None to skip.
+
+        None means it is already indexed or another worker has claimed it. The default keeps the
+        legacy semantics (skip if any row with this hash exists).
+        """
+        if await self.document_exists(document.tenant_id, document.content_hash):
+            return None
+        return document.id
+
+    async def mark_failed(self, document_id: UUID, message: str) -> None:  # noqa: B027
+        """Sets status=failed with ``message`` (default: no-op)."""
+
     @abstractmethod
     async def save_document(
         self,
@@ -197,8 +210,10 @@ class IngestionPipeline:
             access_level=access_level,
         )
 
-        # 1. Idempotency: a file with the same content hash is a no-op.
-        if await self._repository.document_exists(tenant_id, content_hash):
+        # 1. Claim: skip if already indexed or taken by another worker; otherwise the existing
+        #    PENDING/FAILED row (created by the admin upload) is moved to PROCESSING and reused.
+        claimed_id = await self._repository.claim_document(document)
+        if claimed_id is None:
             return IngestResult(
                 document_id=document.id,
                 status=DocumentStatus.INDEXED,
@@ -206,6 +221,17 @@ class IngestionPipeline:
                 child_count=0,
                 skipped=True,
             )
+        document.id = claimed_id
+        try:
+            return await self._process_claimed(document, storage_ref, access_level)
+        except Exception as exc:
+            await self._repository.mark_failed(claimed_id, str(exc) or type(exc).__name__)
+            raise
+
+    async def _process_claimed(
+        self, document: RawDocument, storage_ref: str, access_level: AccessLevel
+    ) -> IngestResult:
+        tenant_id = document.tenant_id
 
         # 2. Fetch raw bytes from the per-tenant object storage.
         data = await self._storage.get(tenant_id, storage_ref)

@@ -365,6 +365,99 @@ async def test_pipeline_rolls_back_on_embedder_failure(tmp_path: Path) -> None:
     assert repo.saved == []  # nothing persisted (transactional rollback)
 
 
+class _StatusRepository(_FakeRepository):
+    """Mimics the SQL repo: rows keyed by hash; claim moves pending/failed -> processing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: dict[str, tuple[UUID, str]] = {}
+        self.errors: dict[UUID, str] = {}
+
+    async def claim_document(self, document: RawDocument) -> UUID | None:
+        row = self.rows.get(document.content_hash)
+        if row is None:
+            self.rows[document.content_hash] = (document.id, "processing")
+            return document.id
+        doc_id, status = row
+        if status in ("pending", "failed"):
+            self.rows[document.content_hash] = (doc_id, "processing")
+            return doc_id
+        return None
+
+    async def mark_failed(self, document_id: UUID, message: str) -> None:
+        for h, (doc_id, _) in self.rows.items():
+            if doc_id == document_id:
+                self.rows[h] = (doc_id, "failed")
+        self.errors[document_id] = message
+
+    async def save_document(
+        self,
+        document: RawDocument,
+        parents: list[ParentChunk],
+        children: list[ChildChunk],
+    ) -> None:
+        await super().save_document(document, parents, children)
+        self.rows[document.content_hash] = (document.id, "indexed")
+
+
+@pytest.mark.asyncio
+async def test_pipeline_processes_pending_row_created_by_admin_upload(tmp_path: Path) -> None:
+    storage = LocalObjectStorage(root=tmp_path)
+    tenant = uuid4()
+    data = b"alpha beta gamma delta epsilon zeta"
+    content_hash = compute_content_hash(data)
+    await storage.put(tenant, "a.txt", data)
+    repo = _StatusRepository()
+    admin_doc_id = uuid4()
+    repo.rows[content_hash] = (admin_doc_id, "pending")
+
+    result = await _pipeline(storage, _RecordingEmbedder(), repo).process_document(
+        tenant, "a.txt", content_hash
+    )
+
+    assert not result.skipped
+    assert result.document_id == admin_doc_id
+    assert repo.rows[content_hash] == (admin_doc_id, "indexed")
+    saved_doc, parents, _ = repo.saved[0]
+    assert saved_doc.id == admin_doc_id
+    assert all(p.document_id == admin_doc_id for p in parents)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_second_concurrent_task_is_skipped(tmp_path: Path) -> None:
+    storage = LocalObjectStorage(root=tmp_path)
+    tenant = uuid4()
+    data = b"alpha beta gamma delta"
+    content_hash = compute_content_hash(data)
+    await storage.put(tenant, "a.txt", data)
+    repo = _StatusRepository()
+    repo.rows[content_hash] = (uuid4(), "processing")  # claimed by another worker
+
+    result = await _pipeline(storage, _RecordingEmbedder(), repo).process_document(
+        tenant, "a.txt", content_hash
+    )
+
+    assert result.skipped
+    assert repo.saved == []
+
+
+@pytest.mark.asyncio
+async def test_pipeline_marks_failed_on_error(tmp_path: Path) -> None:
+    storage = LocalObjectStorage(root=tmp_path)
+    tenant = uuid4()
+    repo = _StatusRepository()
+    doc_id = uuid4()
+    repo.rows["h"] = (doc_id, "pending")
+
+    with pytest.raises(Exception):  # noqa: B017 - file is missing in storage
+        await _pipeline(storage, _RecordingEmbedder(), repo).process_document(
+            tenant, "missing.txt", "h"
+        )
+
+    assert repo.rows["h"] == (doc_id, "failed")
+    assert repo.errors[doc_id]
+
+
 @pytest.mark.asyncio
 async def test_retry_async_succeeds_after_transient_failures() -> None:
     calls = {"n": 0}
