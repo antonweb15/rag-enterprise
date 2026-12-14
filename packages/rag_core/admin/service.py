@@ -813,9 +813,7 @@ class AdminService:
             try:
                 await self.storage.delete(tenant_id, source_uri)
             except Exception:
-                logger.warning(
-                    "Failed to delete object %s from storage", source_uri, exc_info=True
-                )
+                logger.warning("Failed to delete object %s from storage", source_uri, exc_info=True)
 
     def _delete_document_sync(
         self,
