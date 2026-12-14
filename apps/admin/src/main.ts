@@ -592,7 +592,7 @@ class AdminSPA {
             ${this.renderNavItem("dashboard", "Dashboard")}
             ${this.renderNavItem("files", "File Manager")}
             ${this.renderNavItem("chunks", "RAG Structure")}
-            ${this.renderNavItem("access", "Access Control (§5A)")}
+            ${this.renderNavItem("access", "Access Control")}
             ${this.renderNavItem("license", "License")}
             ${this.renderNavItem("audit", "Audit Log")}
             ${this.renderNavItem("playground", "Playground")}
@@ -780,7 +780,7 @@ class AdminSPA {
     } else if (this.currentTab === "access") {
       await this.loadAccessData();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management (§5A: RBAC & Clearance)</h2>
+        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management — RBAC и уровни допуска</h2>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;">
           <!-- Users -->
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">

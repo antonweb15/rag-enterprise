@@ -528,14 +528,14 @@ class AdminAPIApp:
         # Dashboard & Queue endpoints (§9) - VIEWER role minimum
         if method == "GET" and path == "/api/v1/admin/dashboard":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             stats = await self.service.get_dashboard_stats(tenant_id)
             await self._send_json(send, stats.model_dump(mode="json"))
             return
 
         if method == "GET" and path == "/api/v1/admin/queue":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
             state_str = query_params.get("state", [None])[0]
             state = DocumentStatus(state_str) if state_str else None
@@ -545,14 +545,14 @@ class AdminAPIApp:
 
         if method == "GET" and path == "/api/v1/admin/events/ingest":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self._handle_sse_stream(send, tenant_id, receive)
             return
 
         # License management (§6, §8)
         if method == "GET" and path == "/api/v1/admin/license":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             status = await self.service.get_license_status(tenant_id)
             await self._send_json(send, status.model_dump(mode="json"))
             return
@@ -562,7 +562,7 @@ class AdminAPIApp:
             self._verify_csrf(method, headers, token)
             body = await self._read_json(receive)
             req_lic = LicenseActivationRequest.model_validate(body)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             new_status = await self.service.activate_license(
                 tenant_id,
                 req_lic,
@@ -597,7 +597,7 @@ class AdminAPIApp:
                 headers, required_role=AdminRole.OPERATOR
             )
             self._verify_csrf(method, headers, token)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self._handle_document_upload(
                 receive, send, headers, tenant_id, user, client_ip, user_agent
             )
@@ -606,7 +606,7 @@ class AdminAPIApp:
         if path == "/api/v1/admin/documents":
             if method == "GET":
                 user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-                tenant_id = user.tenant_id or uuid4()
+                tenant_id = self._resolve_tenant(user)
                 query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
                 page = int(query_params.get("page", ["1"])[0])
                 per_page = int(query_params.get("per_page", ["20"])[0])
@@ -630,7 +630,7 @@ class AdminAPIApp:
                     headers, required_role=AdminRole.OPERATOR
                 )
                 self._verify_csrf(method, headers, token)
-                tenant_id = user.tenant_id or uuid4()
+                tenant_id = self._resolve_tenant(user)
                 await self._handle_document_upload(
                     receive, send, headers, tenant_id, user, client_ip, user_agent
                 )
@@ -644,7 +644,7 @@ class AdminAPIApp:
                     headers, required_role=AdminRole.ADMIN
                 )
                 self._verify_csrf(method, headers, token)
-                tenant_id = user.tenant_id or uuid4()
+                tenant_id = self._resolve_tenant(user)
                 await self.service.delete_document(
                     tenant_id,
                     doc_id,
@@ -663,7 +663,7 @@ class AdminAPIApp:
             )
             self._verify_csrf(method, headers, token)
             doc_id = UUID(m_reindex.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self.service.reindex_document(
                 tenant_id,
                 doc_id,
@@ -680,7 +680,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             doc_id = UUID(m_reclassify.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             body = await self._read_json(receive)
             req_rec = DocumentReclassifyRequest.model_validate(body)
             await self.service.reclassify_document(
@@ -699,7 +699,7 @@ class AdminAPIApp:
         if m_chunks and method == "GET":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
             doc_id = UUID(m_chunks.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
             include_vec = query_params.get("include_vectors", ["false"])[0].lower() == "true"
             chunk_id_str = query_params.get("chunk_id", [None])[0]
@@ -717,7 +717,7 @@ class AdminAPIApp:
         # Audit Log (§10) - ADMIN role required
         if method == "GET" and path == "/api/v1/admin/audit":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
             page = int(query_params.get("page", ["1"])[0])
             per_page = int(query_params.get("per_page", ["50"])[0])
@@ -737,7 +737,7 @@ class AdminAPIApp:
         # Diagnostics / Playground (§9)
         if method == "POST" and path == "/api/v1/admin/playground/retrieve":
             user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             body = await self._read_json(receive)
             req_play = PlaygroundRetrieveRequest.model_validate(body)
             play_res = await self.service.playground_retrieve(
@@ -751,7 +751,7 @@ class AdminAPIApp:
         # Access Control §5A: Users / Groups / Collections / ACL (ADMIN only)
         if path == "/api/v1/admin/users":
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             if method == "GET":
                 query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
                 page = int(query_params.get("page", ["1"])[0])
@@ -785,7 +785,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             target_uid = UUID(m_user.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             if method == "PATCH":
                 body = await self._read_json(receive)
                 req_up_u = UserUpdateRequest.model_validate(body)
@@ -816,7 +816,7 @@ class AdminAPIApp:
         # Groups CRUD
         if path == "/api/v1/admin/groups":
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             if method == "GET":
                 query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
                 page = int(query_params.get("page", ["1"])[0])
@@ -846,7 +846,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             grp_id = UUID(m_grp.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self.service.delete_group(
                 tenant_id,
                 grp_id,
@@ -863,7 +863,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             grp_id = UUID(m_grp_mem.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             body = await self._read_json(receive)
             req_mem = GroupMemberAddRequest.model_validate(body)
             await self.service.add_group_member(
@@ -886,7 +886,7 @@ class AdminAPIApp:
             self._verify_csrf(method, headers, token)
             grp_id = UUID(m_grp_mem_del.group(1))
             member_user_id = UUID(m_grp_mem_del.group(2))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self.service.remove_group_member(
                 tenant_id,
                 grp_id,
@@ -902,7 +902,7 @@ class AdminAPIApp:
         # Collections CRUD
         if path == "/api/v1/admin/collections":
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             if method == "GET":
                 query_params = parse_qs(scope.get("query_string", b"").decode("utf-8"))
                 page = int(query_params.get("page", ["1"])[0])
@@ -934,7 +934,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             col_id = UUID(m_col.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             await self.service.delete_collection(
                 tenant_id,
                 col_id,
@@ -952,7 +952,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, required_role=AdminRole.ADMIN)
             self._verify_csrf(method, headers, token)
             doc_id = UUID(m_doc_acl.group(1))
-            tenant_id = user.tenant_id or uuid4()
+            tenant_id = self._resolve_tenant(user)
             body = await self._read_json(receive)
             req_acl = DocumentAclCreateRequest.model_validate(body)
             await self.service.grant_document_acl(
@@ -992,6 +992,21 @@ class AdminAPIApp:
         if "." not in host:
             return None
         return host.split(".", 1)[1]
+
+    def _resolve_tenant(self, user: Any) -> UUID:
+        """Tenant of the admin user; falls back to the oldest tenant in the DB.
+
+        Previously a random ``uuid4()`` was used, so admins without ``tenant_id`` saw an
+        empty dashboard/license/audit on every request.
+        """
+        if getattr(user, "tenant_id", None):
+            return user.tenant_id
+        with self.session_factory() as session:
+            stmt = select(orm.Tenant.id)
+            if hasattr(orm.Tenant, "created_at"):
+                stmt = stmt.order_by(orm.Tenant.created_at)
+            row = session.execute(stmt.limit(1)).first()
+        return row[0] if row is not None else uuid4()
 
     def _tenant_slug_by_id(self, tenant_id: UUID) -> str | None:
         """Looks up a tenant slug by id (routing check for the admin-host hardening)."""
