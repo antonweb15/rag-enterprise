@@ -222,6 +222,8 @@ class AdminSPA {
   private currentTab: TabName = "dashboard";
   private documents: DocumentItem[] = [];
   private uploading = false;
+  // Upload state lives outside the DOM so it survives tab switches (render() recreates markup).
+  private uploadStatus = { html: "", color: "var(--c-muted)" };
   private uploadPolicy: UploadPolicy | null = null;
   private docPollTimer = 0;
   private stats: DashboardStats | null = null;
@@ -658,6 +660,7 @@ class AdminSPA {
       `;
 
       this.wireFileManagerEvents();
+      this.paintUpload();
     } else if (this.currentTab === "chunks") {
       container.innerHTML = `
         <h2 style="margin: 0 0 20px 0; font-size: 22px;">RAG Structure & Chunk Viewer</h2>
@@ -1206,10 +1209,20 @@ class AdminSPA {
   }
 
   private setUploadStatus(html: string, color = "var(--c-muted)"): void {
+    this.uploadStatus = { html, color };
+    this.paintUpload();
+  }
+
+  private paintUpload(): void {
     const el = document.getElementById("upload-status");
     if (el) {
-      el.style.color = color;
-      el.innerHTML = html;
+      el.style.color = this.uploadStatus.color;
+      el.innerHTML = this.uploadStatus.html;
+    }
+    const btn = document.getElementById("upload-btn") as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = this.uploading;
+      btn.textContent = this.uploading ? "Uploading..." : "+ Upload Files";
     }
   }
 
@@ -1255,12 +1268,7 @@ class AdminSPA {
       for (const f of valid) fd.append("files", f, f.name);
       fd.append("access_level", levelSel?.value || "0");
 
-      const btn = document.getElementById("upload-btn") as HTMLButtonElement | null;
       this.uploading = true;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "Uploading…";
-      }
       this.setUploadStatus(`⏳ Uploading ${valid.length} file(s)…`);
       try {
         // No manual Content-Type: the browser sets the multipart boundary.
@@ -1285,6 +1293,7 @@ class AdminSPA {
         errors.push(`Network error: ${(err as Error).message}`);
       } finally {
         this.uploading = false;
+        this.paintUpload();
       }
     }
 
@@ -1316,11 +1325,7 @@ class AdminSPA {
   private startDocumentPolling(): void {
     if (this.docPollTimer) return;
     this.docPollTimer = window.setInterval(async () => {
-      if (this.currentTab !== "files") {
-        window.clearInterval(this.docPollTimer);
-        this.docPollTimer = 0;
-        return;
-      }
+      // Keep polling across tab switches; DOM updates below are no-ops when the Files tab is hidden.
       await this.loadDocuments();
       for (const d of this.documents) {
         const row = document.querySelector(`.reindex-btn[data-id="${d.id}"]`)?.closest("tr");
