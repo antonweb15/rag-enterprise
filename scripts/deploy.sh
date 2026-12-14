@@ -43,7 +43,9 @@ if compose_up "$IMAGE" && wait_healthy; then
   [[ -n "$CURRENT" && "$CURRENT" != "$IMAGE" ]] && echo "$CURRENT" > "$STATE_DIR/previous"
   echo "$IMAGE" > "$STATE_DIR/current"
   log "deploy OK $IMAGE"
-  docker image prune -f >/dev/null || true
+  # keep only the running image: drop all unused images and build cache (40GB disk)
+  docker image prune -af >/dev/null || true
+  docker builder prune -af >/dev/null || true
   exit 0
 fi
 
