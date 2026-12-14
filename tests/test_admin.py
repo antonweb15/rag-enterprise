@@ -715,3 +715,31 @@ def test_admin_spa_calls_only_existing_api_routes() -> None:
     for stale in ("/api/v1/admin/stats", "/api/v1/admin/license/status", "/api/v1/admin/audit-log"):
         assert stale not in spa
     assert "§" not in spa
+
+
+def test_auth_me_rolling_session_reissues_jwt_and_keeps_csrf() -> None:
+    from types import SimpleNamespace
+
+    secret = "x" * 40
+    ttl = 3600
+    app = object.__new__(AdminAPIApp)
+    app.settings = SimpleNamespace(session_ttl_seconds=ttl)  # type: ignore[assignment]
+    app.jwt_secret = secret
+    app._csrf_store = {}
+    user = SimpleNamespace(id=uuid4(), email="a@b.c", role=AdminRole.ADMIN, tenant_id=None)
+
+    fresh = create_admin_session_jwt(
+        user.id, user.email, user.role, None, secret=secret, ttl_seconds=ttl
+    )
+    assert app._maybe_rotate_session_token(fresh, user) == fresh  # type: ignore[arg-type]
+
+    old = create_admin_session_jwt(
+        user.id, user.email, user.role, None, secret=secret, ttl_seconds=60
+    )
+    app._csrf_store[old] = "csrf-1"
+    new = app._maybe_rotate_session_token(old, user)  # type: ignore[arg-type]
+    assert new != old
+    payload = verify_admin_session_jwt(new, secret=secret)
+    assert payload["exp"] - payload["iat"] == ttl
+    assert payload["sub"] == str(user.id)
+    assert app._csrf_store == {new: "csrf-1"}

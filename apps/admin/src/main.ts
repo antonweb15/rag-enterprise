@@ -369,12 +369,36 @@ class AdminSPA {
         if (!this.mfaRequired) {
           this.initSSE();
         }
+        this.startSessionKeepalive();
       } else {
         this.currentUser = null;
       }
     } catch {
       this.currentUser = null;
     }
+  }
+
+  private keepaliveTimer = 0;
+
+  private startSessionKeepalive(): void {
+    if (this.keepaliveTimer) return;
+    const ping = async () => {
+      if (document.visibilityState !== "visible" || !this.currentUser) return;
+      try {
+        const res = await fetch("/api/v1/admin/auth/me");
+        if (res.ok) {
+          const data = await res.json();
+          this.csrfToken = data.csrf_token || this.csrfToken;
+        } else if (res.status === 401) {
+          window.clearInterval(this.keepaliveTimer);
+          this.keepaliveTimer = 0;
+          this.currentUser = null;
+          this.render();
+        }
+      } catch {}
+    };
+    this.keepaliveTimer = window.setInterval(ping, 10 * 60 * 1000);
+    document.addEventListener("visibilitychange", ping);
   }
 
   private initSSE(): void {

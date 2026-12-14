@@ -309,6 +309,33 @@ class AdminAPIApp:
         if not session_csrf or not hmac.compare_digest(header_csrf, session_csrf):
             raise CSRFError("Invalid CSRF token")
 
+    def _maybe_rotate_session_token(self, token: str, user: AdminUserRead) -> str:
+        """Re-issues the session JWT once more than half of its TTL has elapsed (rolling session).
+
+        The CSRF token bound to the old session is carried over to the new one.
+        """
+        try:
+            payload = verify_admin_session_jwt(token, secret=self.jwt_secret)
+        except AuthError:
+            return token
+        ttl = self.settings.session_ttl_seconds
+        exp = payload.get("exp")
+        if not isinstance(exp, (int, float)) or exp - time.time() > ttl / 2:
+            return token
+        new_token = create_admin_session_jwt(
+            user_id=user.id,
+            email=user.email,
+            role=user.role,
+            tenant_id=user.tenant_id,
+            secret=self.jwt_secret,
+            ttl_seconds=ttl,
+            mfa_verified=payload.get("mfa") is not False,
+        )
+        old_csrf = self._csrf_store.pop(token, None)
+        if old_csrf:
+            self._csrf_store[new_token] = old_csrf
+        return new_token
+
     def _build_session_cookie(self, token: str) -> str:
         """Builds the Set-Cookie value for the admin session JWT.
 
@@ -375,6 +402,7 @@ class AdminAPIApp:
             user, token = await self._authenticate_request(headers, require_mfa=False)
             # SPA expects {user, csrf_token}; also re-issue CSRF (lost on restart) and refresh the
             # cookie Max-Age so active usage keeps the session alive (rolling session).
+            token = self._maybe_rotate_session_token(token, user)
             csrf_token = self._ensure_csrf_token(token)
             cookie_header = self._build_session_cookie(token)
             mfa_required = (
