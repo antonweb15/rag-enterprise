@@ -673,3 +673,45 @@ async def test_admin_cli_runner(
     # 5. List documents via CLI
     code = await cli.list_documents(tenant_id=tenant_id, as_json=True)
     assert code == EXIT_SUCCESS
+
+
+# =============================================================================
+# 12. Tenant resolution for admin endpoints (no random tenant per request)
+# =============================================================================
+def test_resolve_tenant_uses_user_tenant_then_oldest_tenant(
+    sqlite_db: tuple[sessionmaker[Session], LocalObjectStorage],
+) -> None:
+    from types import SimpleNamespace
+
+    from rag_core.db.models import Tenant
+
+    sm, storage = sqlite_db
+    settings = Settings(jwt_secret="a" * 32)
+    admin_service = AdminService(session_factory=sm, object_storage=storage, settings=settings)
+    app = AdminAPIApp(settings=settings, admin_service=admin_service, session_factory=sm)
+
+    own = uuid4()
+    assert app._resolve_tenant(SimpleNamespace(tenant_id=own)) == own
+
+    tenant_id = uuid4()
+    with sm() as session:
+        session.add(Tenant(id=tenant_id, slug="acme", name="Acme"))
+        session.commit()
+
+    no_tenant_admin = SimpleNamespace(tenant_id=None)
+    first = app._resolve_tenant(no_tenant_admin)
+    assert first == tenant_id
+    assert app._resolve_tenant(no_tenant_admin) == first
+
+
+def test_admin_spa_calls_only_existing_api_routes() -> None:
+    """The SPA used /stats, /license/status, /audit-log which do not exist -> empty sections."""
+    root = Path(__file__).resolve().parents[1]
+    spa = (root / "apps/admin/src/main.ts").read_text(encoding="utf-8")
+    backend = (root / "services/api/admin_app.py").read_text(encoding="utf-8")
+    for route in ("dashboard", "queue", "license", "license/fingerprint", "audit"):
+        assert f'"/api/v1/admin/{route}' in spa
+        assert f'"/api/v1/admin/{route}"' in backend
+    for stale in ("/api/v1/admin/stats", "/api/v1/admin/license/status", "/api/v1/admin/audit-log"):
+        assert stale not in spa
+    assert "§" not in spa

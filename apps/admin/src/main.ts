@@ -676,26 +676,63 @@ class AdminSPA {
     const container = document.getElementById("tab-content");
     if (!container) return;
 
+    this.loadErrors = {};
+
     if (this.currentTab === "dashboard") {
       await this.loadStats();
+      const s = this.stats;
+      const byStatus = Object.entries(s?.documents_by_status || {});
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">System Overview & Stats</h2>
+        ${sectionHeader("Dashboard", "Overview of the knowledge base: how many documents are uploaded and indexed, how many vector chunks exist, the ingestion queue, query volume and latency.")}
+        ${errorBox(this.loadErrors.dashboard)}
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
+          ${statCard("Total Documents", s?.documents_total ?? 0, "var(--c-accent-ink)")}
+          ${statCard("Child Chunks (Vectors)", s?.child_chunks_total ?? 0, "var(--c-aura-ink)")}
+          ${statCard("Storage Used", fmtBytes(s?.storage_bytes_used ?? 0), "var(--c-ink-2)")}
+          ${statCard("Queries (24h)", s?.queries_last_24h ?? 0, "var(--c-ok)")}
+          ${statCard("P95 Retrieval Latency", s?.p95_retrieval_latency_ms != null ? `${s.p95_retrieval_latency_ms} ms` : "—", "#f59e0b")}
+        </div>
+        ${
+          s && !s.documents_total
+            ? `<div style="background: var(--c-surf); padding: 16px 20px; border-radius: 8px; border: 1px solid var(--c-line); margin-bottom: 24px; color: var(--c-muted); font-size: 14px;">
+                 The knowledge base is empty. Open <strong>File Manager</strong>, click <strong>+ Upload Files</strong> (or drop files) — indexing starts automatically and progress appears here and in the file table.
+               </div>`
+            : ""
+        }
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px;">
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
-            <div style="color: var(--c-muted); font-size: 13px;">Total Documents</div>
-            <div style="font-size: 28px; font-weight: 700; color: var(--c-accent-ink); margin-top: 4px;">${this.stats?.documents_total || 0}</div>
+            <h3 style="margin-top: 0; font-size: 16px;">Documents by status</h3>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+              <tbody>
+                ${
+                  byStatus.length
+                    ? byStatus.map(([k, v]) => `<tr style="border-top: 1px solid var(--c-line);"><td style="padding: 6px;">${escapeHtml(k)}</td><td style="padding: 6px; text-align: right; font-weight: 600;">${v}</td></tr>`).join("")
+                    : emptyRow(2, "No documents yet")
+                }
+              </tbody>
+            </table>
           </div>
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
-            <div style="color: var(--c-muted); font-size: 13px;">Child Chunks (Vectors)</div>
-            <div style="font-size: 28px; font-weight: 700; color: var(--c-aura-ink); margin-top: 4px;">${this.stats?.child_chunks_total || 0}</div>
-          </div>
-          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
-            <div style="color: var(--c-muted); font-size: 13px;">Queries (24h)</div>
-            <div style="font-size: 28px; font-weight: 700; color: var(--c-ok); margin-top: 4px;">${this.stats?.queries_last_24h || 0}</div>
-          </div>
-          <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
-            <div style="color: var(--c-muted); font-size: 13px;">P95 Retrieval Latency</div>
-            <div style="font-size: 28px; font-weight: 700; color: #f59e0b; margin-top: 4px;">${this.stats?.p95_retrieval_latency_ms || 120} ms</div>
+            <h3 style="margin-top: 0; font-size: 16px;">Ingestion queue</h3>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+              <thead><tr style="text-align: left; color: var(--c-muted);"><th style="padding: 6px;">File</th><th style="padding: 6px;">Status</th><th style="padding: 6px;">Stage</th><th style="padding: 6px;">Retries</th></tr></thead>
+              <tbody>
+                ${
+                  this.queue.length
+                    ? this.queue
+                        .map(
+                          (q) => `<tr style="border-top: 1px solid var(--c-line);">
+                            <td style="padding: 6px;">${escapeHtml(q.file_name)}</td>
+                            <td style="padding: 6px; color: ${q.status === "failed" ? "var(--c-danger)" : "inherit"};">${escapeHtml(q.status)}${q.error_message ? `<div style="font-size: 11px; color: var(--c-danger);">${escapeHtml(q.error_message)}</div>` : ""}</td>
+                            <td style="padding: 6px;">${escapeHtml(q.stage || "—")}</td>
+                            <td style="padding: 6px;">${q.retry_count}</td>
+                          </tr>`
+                        )
+                        .join("")
+                    : emptyRow(4, "Queue is empty — nothing is being indexed right now")
+                }
+              </tbody>
+            </table>
           </div>
         </div>
       `;
@@ -716,6 +753,8 @@ class AdminSPA {
           </div>
         </div>
 
+        <p style="margin: -8px 0 20px 0; color: var(--c-muted); font-size: 14px; max-width: 820px;">Upload documents into the knowledge base. Pick an access level, then click <strong>+ Upload Files</strong> or drop files below — upload and indexing start immediately; progress is shown per file. Use Reindex / Reclassify / Delete per row.</p>
+        ${errorBox(this.loadErrors.files)}
         <div id="drop-zone" style="border: 2px dashed var(--c-line); border-radius: 8px; padding: 24px; text-align: center; color: var(--c-muted); margin-bottom: 24px; background: var(--c-surf);">
           Drag and drop files here (${(this.uploadPolicy?.allowed_extensions || UPLOAD_EXTENSIONS).join(", ")}${this.uploadPolicy ? `; up to ${this.uploadPolicy.limit_mb} MB each` : ""})
           ${this.uploadPolicy ? `<div style="font-size: 12px; margin-top: 6px;">${escapeHtml(this.uploadPolicy.limit_description)}</div>` : ""}
@@ -752,7 +791,7 @@ class AdminSPA {
               </tr>
             `
               )
-              .join("")}
+              .join("") || emptyRow(6, "No documents yet — click “+ Upload Files” or drop files above.")}
           </tbody>
         </table>
       `;
@@ -760,13 +799,16 @@ class AdminSPA {
       this.wireFileManagerEvents();
       this.paintUpload();
     } else if (this.currentTab === "chunks") {
+      await this.loadDocuments();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">RAG Structure & Chunk Viewer</h2>
+        ${sectionHeader("RAG Structure & Chunk Viewer", "Read-only inspection of how a document was split for retrieval: parent chunks (context) and child chunks (vectors). Choose a document — its chunks load immediately, no extra button needed. Uploading is done in File Manager.")}
+        ${errorBox(this.loadErrors.files)}
+        ${this.documents.length ? "" : `<div style="background: var(--c-surf); padding: 16px 20px; border-radius: 8px; border: 1px solid var(--c-line); margin-bottom: 20px; color: var(--c-muted); font-size: 14px;">No documents yet. Upload files in <strong>File Manager</strong>; once indexed they appear here.</div>`}
         <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line); margin-bottom: 20px;">
           <label style="display: block; font-size: 14px; margin-bottom: 8px;">Select Document:</label>
           <select id="chunk-doc-select" style="padding: 8px 12px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); width: 100%; max-width: 400px;">
             <option value="">-- Choose document --</option>
-            ${this.documents.map((d) => `<option value="${d.id}">${d.file_name} (${d.status})</option>`).join("")}
+            ${this.documents.map((d) => `<option value="${d.id}">${escapeHtml(d.file_name)} (${d.status})</option>`).join("")}
           </select>
         </div>
         <div id="chunks-tree"></div>
@@ -774,11 +816,23 @@ class AdminSPA {
 
       const select = document.getElementById("chunk-doc-select") as HTMLSelectElement;
       select.onchange = async () => {
-        if (!select.value) return;
+        const tree = document.getElementById("chunks-tree")!;
+        if (!select.value) {
+          tree.innerHTML = "";
+          return;
+        }
+        tree.innerHTML = `<div style="color: var(--c-muted); font-size: 14px;">Loading chunks…</div>`;
         const res = await this.apiRequest(`/api/v1/admin/documents/${select.value}/chunks`);
-        if (res.ok) {
+        if (!res.ok) {
+          tree.innerHTML = errorBox(await describeError(res));
+          return;
+        }
+        {
           const chunks: ChunkView[] = await res.json();
-          const tree = document.getElementById("chunks-tree")!;
+          if (!chunks.length) {
+            tree.innerHTML = `<div style="background: var(--c-surf); padding: 16px 20px; border-radius: 8px; border: 1px solid var(--c-line); color: var(--c-muted); font-size: 14px;">This document has no chunks yet — it is still being indexed or indexing failed. Check its status in File Manager and use Reindex/Retry.</div>`;
+            return;
+          }
           tree.innerHTML = `
             <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
               <h3 style="margin-top: 0; font-size: 16px;">Found ${chunks.length} chunks</h3>
@@ -799,7 +853,8 @@ class AdminSPA {
     } else if (this.currentTab === "access") {
       await this.loadAccessData();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management — RBAC and access levels</h2>
+        ${sectionHeader("Access Control", "Who may see which documents in RAG answers. Every document has an access level (0 Public … 3 Strict); end users (widget/Telegram/etc.) get a clearance level directly or via groups; collections group documents. The assistant answers a user only from documents at or below their clearance. Requires the Admin role.")}
+        ${errorBox(this.loadErrors.access)}
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;">
           <!-- Users -->
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
@@ -823,7 +878,7 @@ class AdminSPA {
                   </tr>
                 `
                   )
-                  .join("")}
+                  .join("") || emptyRow(3, "No end users yet — they appear after their first message via a channel.")}
               </tbody>
             </table>
           </div>
@@ -848,7 +903,7 @@ class AdminSPA {
                   </tr>
                 `
                   )
-                  .join("")}
+                  .join("") || emptyRow(2, "No groups yet.")}
               </tbody>
             </table>
           </div>
@@ -873,7 +928,7 @@ class AdminSPA {
                   </tr>
                 `
                   )
-                  .join("")}
+                  .join("") || emptyRow(2, "No collections yet.")}
               </tbody>
             </table>
           </div>
@@ -882,7 +937,8 @@ class AdminSPA {
     } else if (this.currentTab === "license") {
       await this.loadLicense();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">License Management</h2>
+        ${sectionHeader("License", "Current plan, validity and limits (documents / users). For an on-premise install, send the machine fingerprint below to the vendor and paste the received activation key into the form.")}
+        ${errorBox(this.loadErrors.license)}
         ${
           this.license?.restricted_mode
             ? `<div style="background: #7f1d1d; border: 1px solid var(--c-danger); padding: 16px; border-radius: 8px; margin-bottom: 20px; color: #fecaca;">
@@ -893,12 +949,18 @@ class AdminSPA {
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
             <h3 style="margin-top: 0;">Current License</h3>
-            <p><strong>Plan:</strong> ${this.license?.plan}</p>
-            <p><strong>Mode:</strong> ${this.license?.mode}</p>
-            <p><strong>Valid:</strong> ${this.license?.is_valid ? "✅ Yes" : "❌ No"}</p>
-            <p><strong>Documents:</strong> ${this.license?.used_documents} / ${this.license?.max_documents}</p>
-            <p><strong>Users:</strong> ${this.license?.used_users} / ${this.license?.max_users}</p>
-            <p><strong>Hardware ID:</strong> <code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px;">${this.license?.hardware_id || "cloud-managed"}</code></p>
+            ${
+              this.license
+                ? `<p><strong>Plan:</strong> ${escapeHtml(String(this.license.plan ?? "—"))}</p>
+            <p><strong>Mode:</strong> ${escapeHtml(String(this.license.mode ?? "—"))}</p>
+            <p><strong>Valid:</strong> ${this.license.is_valid ? "✅ Yes" : "❌ No — license not activated or expired"}</p>
+            <p><strong>Expires:</strong> ${this.license.expires_at ? new Date(this.license.expires_at).toLocaleString() : "—"}</p>
+            <p><strong>Documents:</strong> ${this.license.used_documents ?? 0} / ${this.license.max_documents || "∞"}</p>
+            <p><strong>Users:</strong> ${this.license.used_users ?? 0} / ${this.license.max_users || "∞"}</p>`
+                : `<p style="color: var(--c-muted);">License status is unavailable.</p>`
+            }
+            <p><strong>Machine fingerprint:</strong> <code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px; word-break: break-all;">${escapeHtml(this.fingerprint?.hardware_id || this.license?.hardware_id || "cloud-managed")}</code></p>
+            ${this.fingerprint ? `<p style="color: var(--c-muted); font-size: 13px;">Host: ${escapeHtml(this.fingerprint.hostname)}</p>` : ""}
           </div>
 
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
@@ -924,12 +986,15 @@ class AdminSPA {
         if (res.ok) {
           alert("License activated!");
           this.render();
+        } else {
+          alert(await describeError(res));
         }
       };
     } else if (this.currentTab === "audit") {
       await this.loadAudit();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Audit Log (Security & Mutations)</h2>
+        ${sectionHeader("Audit Log", "Security journal of every change: logins, uploads, deletions, reclassification, ACL and license changes — who, when, from which IP. Requires the Admin role.")}
+        ${errorBox(this.loadErrors.audit)}
         <table style="width: 100%; border-collapse: collapse; background: var(--c-surf); border-radius: 8px; overflow: hidden; border: 1px solid var(--c-line); font-size: 13px;">
           <thead>
             <tr style="background: var(--c-field); text-align: left; color: var(--c-muted);">
@@ -946,14 +1011,14 @@ class AdminSPA {
                 (a) => `
               <tr style="border-top: 1px solid var(--c-line);">
                 <td style="padding: 10px 14px; color: var(--c-muted);">${new Date(a.created_at).toLocaleString()}</td>
-                <td style="padding: 10px 14px; font-weight: 500;">${a.actor_email}</td>
-                <td style="padding: 10px 14px;"><code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px; color: var(--c-accent-ink);">${a.action}</code></td>
+                <td style="padding: 10px 14px; font-weight: 500;">${escapeHtml(a.actor_email || "system")}</td>
+                <td style="padding: 10px 14px;"><code style="background: var(--c-field); padding: 2px 6px; border-radius: 4px; color: var(--c-accent-ink);">${escapeHtml(a.action)}</code></td>
                 <td style="padding: 10px 14px;">${a.object_type || "—"}</td>
                 <td style="padding: 10px 14px; color: var(--c-muted);">${a.ip_address || "local"}</td>
               </tr>
             `
               )
-              .join("")}
+              .join("") || emptyRow(5, "No events yet — actions such as uploads, deletions or license activation will be recorded here.")}
           </tbody>
         </table>
       `;
@@ -1452,6 +1517,8 @@ class AdminSPA {
     if (res.ok) {
       const data = await res.json();
       this.documents = data.items || [];
+    } else {
+      this.loadErrors.files = await describeError(res);
     }
   }
 
