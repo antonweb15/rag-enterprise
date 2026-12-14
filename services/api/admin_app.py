@@ -1555,9 +1555,7 @@ class AdminAPIApp:
 
         if not target_file.exists() or target_file.is_dir():
             if path.startswith("/api/"):
-                await self._send_json(
-                    send, {"error": "Not Found", "path": path}, status=404
-                )
+                await self._send_json(send, {"error": "Not Found", "path": path}, status=404)
                 return
             target_file = (dist_dir / "index.html").resolve()
 
