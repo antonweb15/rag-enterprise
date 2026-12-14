@@ -13,6 +13,7 @@ Covers the plan's required test matrix:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -384,7 +385,9 @@ class _StatusRepository(_FakeRepository):
             return doc_id
         return None
 
-    async def mark_failed(self, document_id: UUID, message: str) -> None:
+    async def mark_failed(
+        self, document_id: UUID, message: str, error: dict[str, Any] | None = None
+    ) -> None:
         for h, (doc_id, _) in self.rows.items():
             if doc_id == document_id:
                 self.rows[h] = (doc_id, "failed")

@@ -392,6 +392,7 @@ class DocumentListItem(CoreModel):
     parent_chunk_count: int = 0
     child_chunk_count: int = 0
     error_message: str | None = None
+    progress: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime
 

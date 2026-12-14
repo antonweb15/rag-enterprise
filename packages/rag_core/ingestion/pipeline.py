@@ -30,10 +30,11 @@ document write in one transaction.
 from __future__ import annotations
 
 import asyncio
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import UUID
 
 from rag_core.contracts.enums import AccessLevel, DocumentStatus
@@ -46,9 +47,11 @@ from rag_core.contracts.models import (
 )
 from rag_core.ingestion.dedup import suppress_near_duplicates
 from rag_core.ingestion.parser import DocumentParser
+from rag_core.ingestion.progress import humanize_error
 from rag_core.ingestion.splitter import ParentChildSplitter
 
 _T = TypeVar("_T")
+logger = logging.getLogger(__name__)
 
 
 class BaseIngestRepository(ABC):
@@ -72,8 +75,15 @@ class BaseIngestRepository(ABC):
             return None
         return document.id
 
-    async def mark_failed(self, document_id: UUID, message: str) -> None:  # noqa: B027
-        """Sets status=failed with ``message`` (default: no-op)."""
+    async def mark_failed(  # noqa: B027
+        self, document_id: UUID, message: str, error: dict[str, Any] | None = None
+    ) -> None:
+        """Sets status=failed with ``message`` and a user-facing ``error`` (default: no-op)."""
+
+    async def set_stage(  # noqa: B027
+        self, document_id: UUID, stage: str, **extra: Any
+    ) -> None:
+        """Records the current processing stage in progress metadata (default: no-op)."""
 
     @abstractmethod
     async def save_document(
@@ -222,11 +232,20 @@ class IngestionPipeline:
                 skipped=True,
             )
         document.id = claimed_id
+        self._stage: str | None = "downloading"
         try:
             return await self._process_claimed(document, storage_ref, access_level)
         except Exception as exc:
-            await self._repository.mark_failed(claimed_id, str(exc) or type(exc).__name__)
+            error = humanize_error(exc, self._stage)
+            await self._repository.mark_failed(claimed_id, str(exc) or type(exc).__name__, error)
             raise
+
+    async def _set_stage(self, document_id: UUID, stage: str, **extra: Any) -> None:
+        self._stage = stage
+        try:
+            await self._repository.set_stage(document_id, stage, **extra)
+        except Exception:  # progress is best-effort; never fail ingestion because of it
+            logger.warning("ingest progress update failed", exc_info=True)
 
     async def _process_claimed(
         self, document: RawDocument, storage_ref: str, access_level: AccessLevel
@@ -234,10 +253,13 @@ class IngestionPipeline:
         tenant_id = document.tenant_id
 
         # 2. Fetch raw bytes from the per-tenant object storage.
+        await self._set_stage(document.id, "downloading")
         data = await self._storage.get(tenant_id, storage_ref)
 
         # 3. Parse -> split.
+        await self._set_stage(document.id, "parsing", size_bytes=len(data))
         parsed = self._parser.parse(storage_ref, data)
+        await self._set_stage(document.id, "chunking")
         parent_drafts = self._splitter.split(parsed.text)
 
         parents: list[ParentChunk] = []
@@ -276,6 +298,9 @@ class IngestionPipeline:
 
         # 5. Embed (strict batching inside the embedder) with retry + backoff. Done BEFORE the
         #    write, so an embedder failure never persists a partial document.
+        await self._set_stage(
+            document.id, "embedding", parents=len(parents), chunks=len(child_texts)
+        )
         if child_texts:
             dense, sparse = await retry_async(
                 lambda: self._embedder.embed_documents(child_texts),
@@ -291,6 +316,7 @@ class IngestionPipeline:
 
         # 6. Transactional upsert (document -> parents -> children, status=indexed). The DB trigger
         #    trg_documents_status_notify emits NOTIFY ingest_events inside this transaction.
+        await self._set_stage(document.id, "saving")
         await self._repository.save_document(document, parents, children)
 
         return IngestResult(

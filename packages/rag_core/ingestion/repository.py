@@ -37,6 +37,7 @@ from rag_core.contracts.models import ParentChunk as DomainParentChunk
 from rag_core.contracts.models import RawDocument
 from rag_core.db import models
 from rag_core.ingestion.pipeline import BaseIngestRepository
+from rag_core.ingestion.progress import advance
 from rag_core.ingestion.reembedding import BaseReembedRepository
 
 # A factory producing a fresh Session (e.g. a configured sessionmaker bound to POSTGRES_DSN).
@@ -144,16 +145,37 @@ class SqlAlchemyIngestRepository(BaseIngestRepository):
             return None
         return document.id
 
-    async def mark_failed(self, document_id: UUID, message: str) -> None:
-        await asyncio.to_thread(self._mark_failed_sync, document_id, message)
+    async def mark_failed(
+        self, document_id: UUID, message: str, error: dict[str, Any] | None = None
+    ) -> None:
+        await asyncio.to_thread(self._mark_failed_sync, document_id, message, error)
 
-    def _mark_failed_sync(self, document_id: UUID, message: str) -> None:
+    def _mark_failed_sync(
+        self, document_id: UUID, message: str, error: dict[str, Any] | None
+    ) -> None:
         with self._session_factory() as session, session.begin():
-            session.execute(
-                update(models.Document)
-                .where(models.Document.id == document_id)
-                .values(status="failed", error_message=message[:2000])
-            )
+            doc = session.get(models.Document, document_id)
+            if doc is None:
+                return
+            doc.status = "failed"
+            doc.error_message = (error or {}).get("text") or message[:2000]
+            raw = (doc.doc_metadata or {}).get("progress")
+            progress: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+            if error:
+                progress["error"] = error
+            doc.doc_metadata = {**(doc.doc_metadata or {}), "progress": progress}
+
+    async def set_stage(self, document_id: UUID, stage: str, **extra: Any) -> None:
+        await asyncio.to_thread(self._set_stage_sync, document_id, stage, extra)
+
+    def _set_stage_sync(self, document_id: UUID, stage: str, extra: dict[str, Any]) -> None:
+        with self._session_factory() as session, session.begin():
+            doc = session.get(models.Document, document_id)
+            if doc is None:
+                return
+            meta = dict(doc.doc_metadata or {})
+            meta["progress"] = advance(meta.get("progress"), stage, **extra)
+            doc.doc_metadata = meta
 
     def _save_document_sync(
         self,
@@ -186,7 +208,9 @@ class SqlAlchemyIngestRepository(BaseIngestRepository):
                 existing.status = "indexed"
                 existing.error_message = None
                 existing.access_level = int(document.access_level)
-                existing.doc_metadata = {**(existing.doc_metadata or {}), **document.metadata}
+                merged = {**(existing.doc_metadata or {}), **document.metadata}
+                merged["progress"] = advance(merged.get("progress"), "indexed")
+                existing.doc_metadata = merged
             session.flush()
             for parent in parents:
                 session.add(

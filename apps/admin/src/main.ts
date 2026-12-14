@@ -96,8 +96,86 @@ interface DocumentItem {
   parent_chunk_count: number;
   child_chunk_count: number;
   error_message?: string | null;
+  progress?: DocProgress | null;
   created_at: string;
   updated_at: string;
+}
+
+interface DocProgress {
+  stage?: string;
+  started_at?: string;
+  stage_started_at?: string;
+  chunks?: number;
+  steps?: { stage: string; sec: number }[];
+  error?: { stage?: string | null; code?: string; text?: string; detail?: string } | null;
+  stall?: string;
+}
+
+const STAGE_LABELS: [string, string][] = [
+  ["uploaded", "Uploaded"],
+  ["queued", "Queued"],
+  ["downloading", "Download"],
+  ["parsing", "Read text"],
+  ["chunking", "Chunks"],
+  ["embedding", "Embeddings"],
+  ["saving", "Save"],
+  ["indexed", "Ready"],
+];
+
+function fmtDuration(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return "";
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return m > 0 ? `${m} min ${s} s` : `${s} s`;
+}
+
+function renderProgress(d: DocumentView): string {
+  const p = d.progress || {};
+  let current = p.stage || (d.status === "indexed" ? "indexed" : "queued");
+  if (d.status === "indexed") current = "indexed";
+  const failedAt = d.status === "failed" ? p.error?.stage || current : null;
+  const idx = STAGE_LABELS.findIndex(([k]) => k === (failedAt || current));
+  const steps = STAGE_LABELS.map(([key, label], i) => {
+    let icon = "○";
+    let color = "var(--c-muted)";
+    if (i < idx || (d.status === "indexed" && i <= idx)) {
+      icon = "✓";
+      color = "var(--c-ink)";
+    } else if (i === idx) {
+      if (d.status === "failed") {
+        icon = "✕";
+        color = "var(--c-danger)";
+      } else {
+        icon = "⏳";
+        color = "var(--c-accent-ink)";
+      }
+    }
+    const extra = key === "embedding" && i === idx && p.chunks ? ` (${p.chunks})` : "";
+    return `<span style="color:${color};white-space:nowrap;">${icon} ${label}${extra}</span>`;
+  }).join(' <span style="color:var(--c-muted);">→</span> ');
+  const lines: string[] = [`<div style="font-size:12px;line-height:1.6;">${steps}</div>`];
+  const now = Date.now();
+  if (d.status === "pending" || d.status === "processing") {
+    const since = p.stage_started_at ? (now - Date.parse(p.stage_started_at)) / 1000 : NaN;
+    const total = p.started_at ? (now - Date.parse(p.started_at)) / 1000 : NaN;
+    lines.push(`<div style="font-size:12px;color:var(--c-muted);">step ${fmtDuration(since)} · total ${fmtDuration(total)}</div>`);
+  }
+  if (d.status === "indexed") {
+    const sum = (p.steps || []).reduce((a, s) => a + (s.sec || 0), 0);
+    lines.push(`<div style="font-size:12px;color:var(--c-muted);">${d.child_chunk_count} chunks${sum ? ` · processed in ${fmtDuration(sum)}` : ""}</div>`);
+  }
+  if (p.stall && d.status !== "failed") {
+    lines.push(`<div style="font-size:12px;color:var(--c-danger);">⚠ ${escapeHtml(p.stall)}</div>`);
+  }
+  if (d.status === "failed") {
+    const text = p.error?.text || d.error_message || "Processing failed";
+    const detail = p.error?.detail || d.error_message || "";
+    lines.push(`<div style="font-size:12px;color:var(--c-danger);margin-top:2px;">${escapeHtml(text)}</div>`);
+    if (detail && detail !== text) {
+      lines.push(`<details style="font-size:11px;color:var(--c-muted);"><summary style="cursor:pointer;">Details</summary><code style="white-space:pre-wrap;">${escapeHtml(detail)}</code></details>`);
+    }
+  }
+  return lines.join("");
 }
 
 interface ChunkView {
@@ -643,13 +721,13 @@ class AdminSPA {
                 (d) => `
               <tr style="border-top: 1px solid var(--c-line); font-size: 14px;">
                 <td style="padding: 12px 16px; font-weight: 500;">${escapeHtml(d.file_name)}</td>
-                <td style="padding: 12px 16px;"><span title="${escapeHtml(d.error_message || "")}" style="padding: 2px 8px; border-radius: 4px; font-size: 12px; background: ${this.getStatusColor(d.status)};">${d.status}</span></td>
+                <td class="doc-progress" style="padding: 12px 16px; min-width: 340px;">${renderProgress(d)}</td>
                 <td style="padding: 12px 16px;">Level ${d.access_level}</td>
                 <td style="padding: 12px 16px;">${d.parent_chunk_count} / ${d.child_chunk_count}</td>
                 <td style="padding: 12px 16px; color: var(--c-muted); font-size: 13px;">${new Date(d.created_at).toLocaleString()}</td>
                 <td style="padding: 12px 16px; text-align: right;">
                   <button class="reclass-btn" data-id="${d.id}" data-level="${d.access_level}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-accent-ink); border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reclassify</button>
-                  <button class="reindex-btn" data-id="${d.id}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-aura-ink); border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">Reindex</button>
+                  <button class="reindex-btn" data-id="${d.id}" style="padding: 4px 8px; background: ${d.status === "failed" || d.progress?.stall ? "var(--c-accent)" : "var(--c-line)"}; color: ${d.status === "failed" || d.progress?.stall ? "var(--c-on-accent)" : "var(--c-aura-ink)"}; border: none; border-radius: 4px; cursor: pointer; margin-right: 4px;">${d.status === "failed" || d.progress?.stall ? "Retry" : "Reindex"}</button>
                   <button class="delete-btn" data-id="${d.id}" style="padding: 4px 8px; background: var(--c-line); color: var(--c-danger); border: none; border-radius: 4px; cursor: pointer;">Delete</button>
                 </td>
               </tr>
@@ -1130,18 +1208,6 @@ class AdminSPA {
       .filter((s) => s.length > 0);
   }
 
-  private getStatusColor(status: string): string {
-    switch (status) {
-      case "indexed":
-        return "#15803d";
-      case "processing":
-        return "#a16207";
-      case "failed":
-        return "#b91c1c";
-      default:
-        return "var(--c-line)";
-    }
-  }
 
   private wireFileManagerEvents(): void {
     const uploadBtn = document.getElementById("upload-btn");
@@ -1330,12 +1396,8 @@ class AdminSPA {
       await this.loadDocuments();
       for (const d of this.documents) {
         const row = document.querySelector(`.reindex-btn[data-id="${d.id}"]`)?.closest("tr");
-        const badge = row?.querySelector("td:nth-child(2) span") as HTMLElement | null;
-        if (badge) {
-          badge.textContent = d.status;
-          badge.style.background = this.getStatusColor(d.status);
-          badge.title = d.error_message || "";
-        }
+        const cell = row?.querySelector("td.doc-progress") as HTMLElement | null;
+        if (cell) cell.innerHTML = renderProgress(d);
         const chunks = row?.querySelector("td:nth-child(4)");
         if (chunks) chunks.textContent = `${d.parent_chunk_count} / ${d.child_chunk_count}`;
       }

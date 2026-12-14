@@ -74,6 +74,7 @@ from rag_core.contracts.models import (
 from rag_core.contracts.settings import Settings
 from rag_core.db import models
 from rag_core.ingestion.object_storage import build_object_storage
+from rag_core.ingestion.progress import advance, with_stall
 
 logger = logging.getLogger(__name__)
 
@@ -632,6 +633,9 @@ class AdminService:
                         child_chunk_count=child_count,
                         size_bytes=size_bytes,
                         error_message=d.error_message,
+                        progress=with_stall(
+                            d.doc_metadata.get("progress"), str(d.status), d.updated_at
+                        ),
                         created_at=d.created_at,
                         updated_at=d.updated_at,
                     )
@@ -737,6 +741,10 @@ class AdminService:
                 doc.status = str(DocumentStatus.PENDING)
                 doc.error_message = None
                 doc.updated_at = now
+                doc.doc_metadata = {
+                    **(doc.doc_metadata or {}),
+                    "progress": advance(None, "queued"),
+                }
             else:
                 doc = models.Document(
                     id=uuid4(),
@@ -750,6 +758,7 @@ class AdminService:
                         "file_name": file_name,
                         "size_bytes": size_bytes,
                         "mime_type": mime_type,
+                        "progress": advance(None, "queued"),
                     },
                     created_at=now,
                     updated_at=now,
@@ -904,6 +913,7 @@ class AdminService:
             doc.status = str(DocumentStatus.PENDING)
             doc.error_message = None
             doc.updated_at = datetime.now(UTC)
+            doc.doc_metadata = {**(doc.doc_metadata or {}), "progress": advance(None, "queued")}
 
             self._record_audit_sync(
                 session=session,
