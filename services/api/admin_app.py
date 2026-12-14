@@ -27,6 +27,7 @@ import logging
 import mimetypes
 import re
 import secrets
+import time
 from collections.abc import Callable
 from email import policy as email_policy
 from email.parser import BytesParser
@@ -228,6 +229,7 @@ class AdminAPIApp:
                 )
                 return
 
+        started = time.perf_counter()
         try:
             await self._route_request(
                 scope, receive, send, method, path, headers, client_ip, user_agent
@@ -247,6 +249,11 @@ class AdminAPIApp:
                 {"error": "Internal Server Error", "message": str(exc)},
                 status=500,
             )
+        finally:
+            if path.startswith("/api/"):
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                log = logger.warning if elapsed_ms > 1000 else logger.info
+                log("admin-api %s %s %.0fms", method, path, elapsed_ms)
 
     # -------------------------------------------------------------------------
     # Authentication & Session verification (§4, fail-closed)
@@ -1547,6 +1554,11 @@ class AdminAPIApp:
             return
 
         if not target_file.exists() or target_file.is_dir():
+            if path.startswith("/api/"):
+                await self._send_json(
+                    send, {"error": "Not Found", "path": path}, status=404
+                )
+                return
             target_file = (dist_dir / "index.html").resolve()
 
         if not target_file.exists():

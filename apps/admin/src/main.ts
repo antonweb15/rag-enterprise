@@ -285,7 +285,7 @@ class AdminSPA {
       this.sseSource.close();
     }
     try {
-      this.sseSource = new EventSource("/api/v1/admin/ingest/stream");
+      this.sseSource = new EventSource("/api/v1/admin/events/ingest");
       this.sseSource.addEventListener("document_status", (e: MessageEvent) => {
         try {
           const updated = JSON.parse(e.data);
@@ -1352,11 +1352,15 @@ class AdminSPA {
   }
 
   private async loadDocuments(): Promise<void> {
-    try {
-      const pr = await this.apiRequest("/api/v1/admin/upload-policy");
-      if (pr.ok) this.uploadPolicy = await pr.json();
-    } catch {}
-    const res = await this.apiRequest("/api/v1/admin/documents?per_page=100");
+    const policyPromise = this.apiRequest("/api/v1/admin/upload-policy")
+      .then(async (pr) => {
+        if (pr.ok) this.uploadPolicy = await pr.json();
+      })
+      .catch(() => {});
+    const [res] = await Promise.all([
+      this.apiRequest("/api/v1/admin/documents?per_page=100"),
+      policyPromise,
+    ]);
     if (res.ok) {
       const data = await res.json();
       this.documents = data.items || [];
