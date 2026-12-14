@@ -139,3 +139,13 @@ def test_sanitize_file_name() -> None:
     assert _sanitize_file_name("../../etc/passwd") == "passwd"
     assert _sanitize_file_name("C:\\x\\y.pdf") == "y.pdf"
     assert _sanitize_file_name("..") == "unnamed.bin"
+
+
+def test_to_asyncpg_dsn_strips_sqlalchemy_driver() -> None:
+    from rag_core.ingestion.tasks import to_asyncpg_dsn
+
+    assert (
+        to_asyncpg_dsn("postgresql+psycopg://u:p%40ss@h:5432/db?sslmode=require")
+        == "postgresql://u:p%40ss@h:5432/db?sslmode=require"
+    )
+    assert to_asyncpg_dsn("postgres://u:p@h/db") == "postgresql://u:p@h/db"

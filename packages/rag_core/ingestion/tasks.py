@@ -57,6 +57,16 @@ async def run_process_document(
     return result.status
 
 
+def to_asyncpg_dsn(dsn: str) -> str:
+    """SQLAlchemy URL (``postgresql+psycopg://``) -> plain ``postgresql://`` accepted by asyncpg."""
+    from sqlalchemy.engine import make_url
+
+    url = make_url(dsn)
+    if not url.drivername.startswith("postgres"):
+        return dsn
+    return url.set(drivername="postgresql").render_as_string(hide_password=False)
+
+
 def build_broker(postgres_dsn: str) -> Any:
     """Builds the Taskiq Postgres broker (lazy import of ``taskiq-pg``).
 
@@ -69,7 +79,7 @@ def build_broker(postgres_dsn: str) -> Any:
         raise RuntimeError(
             f"taskiq-pg import failed ({exc}); check taskiq/taskiq-pg versions"
         ) from exc
-    return AsyncpgBroker(dsn=postgres_dsn)
+    return AsyncpgBroker(dsn=to_asyncpg_dsn(postgres_dsn))
 
 
 def register_process_document_task(
