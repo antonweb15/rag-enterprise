@@ -6,7 +6,7 @@
 // - File Manager with drag & drop, client-side SHA256, deduplication, live status
 // - Ingestion tracker (Live SSE stream over LISTEN/NOTIFY with fallback)
 // - RAG Structure Viewer (parent/child chunks, tokens, norms, embeddings)
-// - Access Management (§5A: Re-classification, Users, Groups, Collections, ACL)
+// - Access Management (Re-classification, Users, Groups, Collections, ACL)
 // - License Screen (activation, plan, limits, hardware_id, restricted mode)
 // - Audit Log viewer (actors, mutations, IP, payload)
 // - Retrieval Playground (query diagnostics, dense/sparse/RRF/rerank scores)
@@ -129,7 +129,7 @@ function fmtDuration(sec: number): string {
   return m > 0 ? `${m} min ${s} s` : `${s} s`;
 }
 
-function renderProgress(d: DocumentView): string {
+function renderProgress(d: DocumentItem): string {
   const p = d.progress || {};
   let current = p.stage || (d.status === "indexed" ? "indexed" : "queued");
   if (d.status === "indexed") current = "indexed";
@@ -161,7 +161,7 @@ function renderProgress(d: DocumentView): string {
     lines.push(`<div style="font-size:12px;color:var(--c-muted);">step ${fmtDuration(since)} · total ${fmtDuration(total)}</div>`);
   }
   if (d.status === "indexed") {
-    const sum = (p.steps || []).reduce((a, s) => a + (s.sec || 0), 0);
+    const sum = (p.steps || []).reduce((a: number, s: { sec?: number }) => a + (s.sec || 0), 0);
     lines.push(`<div style="font-size:12px;color:var(--c-muted);">${d.child_chunk_count} chunks${sum ? ` · processed in ${fmtDuration(sum)}` : ""}</div>`);
   }
   if (p.stall && d.status !== "failed") {
@@ -213,6 +213,22 @@ interface DashboardStats {
   storage_bytes_used: number;
   queries_last_24h: number;
   p95_retrieval_latency_ms?: number | null;
+}
+
+interface QueueItem {
+  document_id: string;
+  file_name: string;
+  status: string;
+  stage?: string | null;
+  retry_count: number;
+  error_message?: string | null;
+  updated_at: string;
+}
+
+interface MachineFingerprint {
+  hardware_id: string;
+  hostname: string;
+  collected_at: string;
 }
 
 interface AuditLogItem {
@@ -307,6 +323,9 @@ class AdminSPA {
   private uploadStatus = { html: "", color: "var(--c-muted)" };
   private uploadPolicy: UploadPolicy | null = null;
   private docPollTimer = 0;
+  private queue: QueueItem[] = [];
+  private fingerprint: MachineFingerprint | null = null;
+  private loadErrors: Record<string, string> = {};
   private stats: DashboardStats | null = null;
   private license: LicenseStatus | null = null;
   private auditLogs: AuditLogItem[] = [];
@@ -780,7 +799,7 @@ class AdminSPA {
     } else if (this.currentTab === "access") {
       await this.loadAccessData();
       container.innerHTML = `
-        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management — RBAC и уровни допуска</h2>
+        <h2 style="margin: 0 0 20px 0; font-size: 22px;">Access Management — RBAC and access levels</h2>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;">
           <!-- Users -->
           <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
@@ -1409,8 +1428,15 @@ class AdminSPA {
   }
 
   private async loadStats(): Promise<void> {
-    const res = await this.apiRequest("/api/v1/admin/stats");
+    const [res, qRes] = await Promise.all([
+      this.apiRequest("/api/v1/admin/dashboard"),
+      this.apiRequest("/api/v1/admin/queue"),
+    ]);
+    this.stats = null;
+    this.queue = [];
     if (res.ok) this.stats = await res.json();
+    else this.loadErrors.dashboard = await describeError(res);
+    if (qRes.ok) this.queue = await qRes.json();
   }
 
   private async loadDocuments(): Promise<void> {
@@ -1430,15 +1456,25 @@ class AdminSPA {
   }
 
   private async loadLicense(): Promise<void> {
-    const res = await this.apiRequest("/api/v1/admin/license/status");
+    const [res, fpRes] = await Promise.all([
+      this.apiRequest("/api/v1/admin/license"),
+      this.apiRequest("/api/v1/admin/license/fingerprint"),
+    ]);
+    this.license = null;
+    this.fingerprint = null;
     if (res.ok) this.license = await res.json();
+    else this.loadErrors.license = await describeError(res);
+    if (fpRes.ok) this.fingerprint = await fpRes.json();
   }
 
   private async loadAudit(): Promise<void> {
-    const res = await this.apiRequest("/api/v1/admin/audit-log");
+    this.auditLogs = [];
+    const res = await this.apiRequest("/api/v1/admin/audit?per_page=100");
     if (res.ok) {
       const data = await res.json();
       this.auditLogs = data.items || [];
+    } else {
+      this.loadErrors.audit = await describeError(res);
     }
   }
 
@@ -1448,10 +1484,61 @@ class AdminSPA {
       this.apiRequest("/api/v1/admin/groups"),
       this.apiRequest("/api/v1/admin/collections"),
     ]);
+    this.users = [];
+    this.groups = [];
+    this.collections = [];
     if (uRes.ok) this.users = (await uRes.json()).items || [];
     if (gRes.ok) this.groups = (await gRes.json()).items || [];
     if (cRes.ok) this.collections = (await cRes.json()).items || [];
+    const failed = [uRes, gRes, cRes].find((r) => !r.ok);
+    if (failed) this.loadErrors.access = await describeError(failed);
   }
+}
+
+async function describeError(res: Response): Promise<string> {
+  let detail = "";
+  try {
+    const body = await res.json();
+    detail = body?.message || body?.error || body?.detail || "";
+  } catch {}
+  if (res.status === 403) return `Access denied (HTTP 403): your role cannot view this section. ${detail}`;
+  if (res.status === 404) return `API endpoint not found (HTTP 404). ${detail}`;
+  return `Failed to load data (HTTP ${res.status}). ${detail}`;
+}
+
+
+
+
+function sectionHeader(title: string, description: string): string {
+  return `
+    <h2 style="margin: 0 0 6px 0; font-size: 22px;">${title}</h2>
+    <p style="margin: 0 0 20px 0; color: var(--c-muted); font-size: 14px; max-width: 820px;">${description}</p>
+  `;
+}
+
+function errorBox(message: string | undefined): string {
+  if (!message) return "";
+  return `<div class="load-error" style="background: var(--c-surf); border: 1px solid var(--c-danger); color: var(--c-danger); padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; font-size: 14px;">${escapeHtml(message)}</div>`;
+}
+
+function emptyRow(cols: number, text: string): string {
+  return `<tr><td colspan="${cols}" style="padding: 18px 14px; text-align: center; color: var(--c-muted);">${text}</td></tr>`;
+}
+
+function statCard(label: string, value: string | number, color: string): string {
+  return `
+    <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
+      <div style="color: var(--c-muted); font-size: 13px;">${label}</div>
+      <div style="font-size: 28px; font-weight: 700; color: ${color}; margin-top: 4px;">${value}</div>
+    </div>
+  `;
+}
+
+function fmtBytes(n: number): string {
+  if (!n) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / Math.pow(1024, i)).toFixed(i ? 1 : 0)} ${units[i]}`;
 }
 
 function jsonSafe(obj: unknown): string {

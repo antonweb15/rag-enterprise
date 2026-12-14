@@ -1000,7 +1000,7 @@ class AdminAPIApp:
         empty dashboard/license/audit on every request.
         """
         if getattr(user, "tenant_id", None):
-            return user.tenant_id
+            return UUID(str(user.tenant_id))
         with self.session_factory() as session:
             stmt = select(orm.Tenant.id)
             if hasattr(orm.Tenant, "created_at"):

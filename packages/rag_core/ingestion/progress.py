@@ -5,6 +5,7 @@ Cheap by design: one short UPDATE per stage, read by the admin list (polled ever
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,41 +50,41 @@ _RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (
         ("nosuchkey", "not found", "no such file", "filenotfound", "404"),
         "file_missing",
-        "Файл не найден в хранилище. Загрузите его заново.",
+        "File not found in storage. Please upload it again.",
     ),
     (
         ("encrypt", "password"),
         "encrypted",
-        "Файл защищён паролем. Снимите защиту и загрузите снова.",
+        "File is password-protected. Remove the protection and upload it again.",
     ),
     (
         ("eof", "corrupt", "invalid", "malformed", "syntax"),
         "bad_file",
-        "Файл повреждён или имеет неподдерживаемый формат. Пересохраните его и загрузите снова.",
+        "File is corrupted or has an unsupported format. Re-save it and upload again.",
     ),
     (
         ("no text", "empty"),
         "no_text",
-        "В файле не найден текст (возможно, это скан). Загрузите версию с текстовым слоем.",
+        "No text found in the file (it may be a scan). Upload a version with a text layer.",
     ),
     (
         ("memory", "oom", "killed"),
         "out_of_memory",
-        "Не хватило памяти для обработки. Попробуйте разбить файл на части.",
+        "Not enough memory to process the file. Try splitting it into parts.",
     ),
     (
         ("connect", "timeout", "timed out", "unavailable", "503", "502", "refused"),
         "service_unavailable",
-        "Сервис временно недоступен. Нажмите «Повторить» через пару минут.",
+        "Service is temporarily unavailable. Click 'Retry' in a couple of minutes.",
     ),
 )
 
 
 _UNKNOWN_TEXT = (
-    "Неожиданная ошибка обработки. Нажмите «Повторить»; "
-    "если не поможет — передайте «Подробнее» в поддержку."
+    "Unexpected processing error. Click 'Retry'; "
+    "if it keeps failing, send the 'Details' to support."
 )
-_EMBEDDER_TEXT = "Сервис эмбеддингов недоступен. Нажмите «Повторить» через пару минут."
+_EMBEDDER_TEXT = "Embedding service is unavailable. Click 'Retry' in a couple of minutes."
 
 
 def humanize_error(exc: BaseException, stage: str | None) -> dict[str, Any]:
@@ -91,13 +92,13 @@ def humanize_error(exc: BaseException, stage: str | None) -> dict[str, Any]:
     low = detail.lower()
     code, text = "unknown", _UNKNOWN_TEXT
     for needles, rule_code, rule_text in _RULES:
-        if any(n in low for n in needles):
+        if any(re.search(rf"\b{re.escape(n)}", low) for n in needles):
             code, text = rule_code, rule_text
             break
     if stage == "embedding" and code in ("service_unavailable", "unknown"):
         code, text = (
             "embedder_down",
-            "Сервис эмбеддингов недоступен. Нажмите «Повторить» через пару минут.",
+            "Embedding service is unavailable. Click 'Retry' in a couple of minutes.",
         )
     return {"stage": stage, "code": code, "text": text, "detail": detail}
 
@@ -118,7 +119,7 @@ def with_stall(progress: object, status: str, updated_at: datetime | None) -> di
         since = since.replace(tzinfo=UTC)
     age = (datetime.now(UTC) - since).total_seconds()
     if status == "pending" and age > QUEUE_STALL_SECONDS:
-        p["stall"] = "Обработчик не взял файл — возможно, он остановлен. Нажмите «Повторить»."
+        p["stall"] = "The worker has not picked up the file - it may be stopped. Click 'Retry'."
     elif status == "processing" and age > PROCESSING_STALL_SECONDS:
-        p["stall"] = "Обработка прервалась (нет обновлений больше 10 минут). Нажмите «Повторить»."
+        p["stall"] = "Processing was interrupted (no updates for over 10 minutes). Click 'Retry'."
     return p or None
