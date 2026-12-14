@@ -11,6 +11,8 @@
 // - Audit Log viewer (actors, mutations, IP, payload)
 // - Retrieval Playground (query diagnostics, dense/sparse/RRF/rerank scores)
 
+import { icon, injectIconStyles } from "./icons";
+
 // Site theme: "auto" follows the device (prefers-color-scheme); "light"/"dark" force it.
 // Stored in cookie confessa_theme on the parent domain so the apex landing (confessa.by) honours it.
 type ThemePreference = "auto" | "light" | "dark";
@@ -58,6 +60,7 @@ function installBrandStyles(): void {
   const style = document.createElement("style");
   style.textContent = BRAND_CSS;
   document.head.appendChild(style);
+  injectIconStyles();
   applyTheme();
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 }
@@ -497,7 +500,7 @@ class AdminSPA {
 
   private renderApp(): void {
     const isBox = this.config?.deployment_mode === "on_premise_box";
-    const modeBadge = isBox ? "📦 On-Premise Box" : "☁️ SaaS Cloud";
+    const modeBadge = isBox ? `${icon("box", 12)} On-Premise Box` : `${icon("cloud", 12)} SaaS Cloud`;
 
     this.root.innerHTML = `
       <div style="display: flex; min-height: 100vh; background: var(--c-field); font-family: var(--c-font), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--c-ink);">
@@ -505,17 +508,17 @@ class AdminSPA {
         <aside style="width: 250px; background: var(--c-surf); border-right: 1px solid var(--c-line); display: flex; flex-direction: column;">
           <div style="padding: 20px; border-bottom: 1px solid var(--c-line);">
             <h1 style="font-size: 20px; margin: 0; font-weight: 700; color: var(--c-accent-ink); letter-spacing: -0.6px;">confessa</h1>
-            <div style="display: inline-block; margin-top: 6px; padding: 2px 8px; font-size: 11px; border-radius: 9999px; background: var(--c-line); color: var(--c-muted);">${modeBadge}</div>
+            <div class="mode-badge" style="margin-top: 6px; padding: 2px 8px; font-size: 11px; border-radius: 9999px; background: var(--c-line); color: var(--c-muted);">${modeBadge}</div>
           </div>
           <nav style="flex: 1; padding: 12px;">
-            ${this.renderNavItem("dashboard", "📊 Dashboard")}
-            ${this.renderNavItem("files", "📁 File Manager")}
-            ${this.renderNavItem("chunks", "🧩 RAG Structure")}
-            ${this.renderNavItem("access", "🔐 Access Control (§5A)")}
-            ${this.renderNavItem("license", "📜 License")}
-            ${this.renderNavItem("audit", "🛡️ Audit Log")}
-            ${this.renderNavItem("playground", "🔍 Playground")}
-            ${this.currentUser?.role === "admin" ? this.renderNavItem("widget", "🧩 Widget") : ""}
+            ${this.renderNavItem("dashboard", "Dashboard")}
+            ${this.renderNavItem("files", "File Manager")}
+            ${this.renderNavItem("chunks", "RAG Structure")}
+            ${this.renderNavItem("access", "Access Control (§5A)")}
+            ${this.renderNavItem("license", "License")}
+            ${this.renderNavItem("audit", "Audit Log")}
+            ${this.renderNavItem("playground", "Playground")}
+            ${this.currentUser?.role === "admin" ? this.renderNavItem("widget", "Widget") : ""}
           </nav>
           <div style="padding: 16px; border-top: 1px solid var(--c-line); font-size: 13px;">
             <div style="font-weight: 600; color: var(--c-ink-2);">${this.currentUser?.email}</div>
@@ -565,11 +568,9 @@ class AdminSPA {
 
   private renderNavItem(tab: TabName, title: string): string {
     const isActive = this.currentTab === tab;
-    const bg = isActive ? "var(--c-accent)" : "transparent";
-    const color = isActive ? "var(--c-on-accent)" : "var(--c-ink-2)";
     return `
-      <div class="nav-item" data-tab="${tab}" style="padding: 10px 14px; margin-bottom: 4px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500; background: ${bg}; color: ${color};">
-        ${title}
+      <div class="nav-item${isActive ? " is-active" : ""}" data-tab="${tab}">
+        ${icon(tab)}<span>${title}</span>
       </div>
     `;
   }
