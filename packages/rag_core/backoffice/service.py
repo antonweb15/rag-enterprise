@@ -29,6 +29,13 @@ from rag_core.admin.auth import (
     verify_password,
     verify_totp_code,
 )
+from rag_core.admin.storage_policy import (
+    STORAGE_CONFIG_KEY,
+    load_storage_policy,
+    tenant_quota_override_gb,
+)
+from rag_core.admin.upload_policy import TENANT_CONFIG_KEY as UPLOAD_LIMIT_CONFIG_KEY
+from rag_core.admin.upload_policy import resolve_upload_policy, tenant_override_mb
 from rag_core.backoffice.lifecycle import (
     InMemoryTenantBackupBackend,
     LangfuseProvisioner,
@@ -995,6 +1002,109 @@ class BackofficeService:
                 ip_address=ip_address,
                 user_agent=user_agent,
             )
+
+    # --- per-tenant upload limit (superadmin; capped by UPLOAD_HARD_MAX_MB) ------
+    def get_tenant_upload_limit(self, tenant_id: UUID) -> dict[str, Any]:
+        with self._session_factory() as session:
+            tenant = session.get(orm.Tenant, tenant_id)
+            if tenant is None:
+                raise BackofficeError(f"Tenant {tenant_id} not found")
+            return resolve_upload_policy(self.settings, dict(tenant.config or {})).to_dict()
+
+    def set_tenant_upload_limit(
+        self,
+        tenant_id: UUID,
+        max_upload_mb: int | None,
+        *,
+        actor_user_id: UUID,
+        actor_email: str | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Sets (or resets with ``None``) the tenant's per-file upload limit. Audited."""
+        hard = self.settings.upload_hard_max_mb
+        if max_upload_mb is not None and (
+            isinstance(max_upload_mb, bool) or not 1 <= int(max_upload_mb) <= hard
+        ):
+            raise BackofficeError(
+                f"max_upload_mb must be between 1 and the platform ceiling {hard} MB "
+                f"(UPLOAD_HARD_MAX_MB), or null to use the default "
+                f"{self.settings.upload_default_max_mb} MB"
+            )
+        with self._session_factory() as session, session.begin():
+            tenant = session.get(orm.Tenant, tenant_id)
+            if tenant is None:
+                raise BackofficeError(f"Tenant {tenant_id} not found")
+            config = dict(tenant.config or {})
+            old = tenant_override_mb(config)
+            if max_upload_mb is None:
+                config.pop(UPLOAD_LIMIT_CONFIG_KEY, None)
+            else:
+                config[UPLOAD_LIMIT_CONFIG_KEY] = int(max_upload_mb)
+            tenant.config = config
+            self._record_audit(
+                session,
+                "tenant.upload_limit.update",
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                object_type="tenant",
+                object_id=str(tenant_id),
+                ip_address=ip_address,
+                user_agent=user_agent,
+                payload={"old_max_upload_mb": old, "new_max_upload_mb": max_upload_mb},
+            )
+        return resolve_upload_policy(self.settings, config).to_dict()
+
+    # --- per-tenant total storage quota (superadmin; capped by STORAGE_HARD_MAX_GB) ---
+    def get_tenant_storage(self, tenant_id: UUID) -> dict[str, Any]:
+        with self._session_factory() as session:
+            if session.get(orm.Tenant, tenant_id) is None:
+                raise BackofficeError(f"Tenant {tenant_id} not found")
+            return load_storage_policy(session, self.settings, tenant_id).to_dict()
+
+    def set_tenant_storage_quota(
+        self,
+        tenant_id: UUID,
+        storage_quota_gb: int | None,
+        *,
+        actor_user_id: UUID,
+        actor_email: str | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Sets (or resets with ``None``) the tenant's total storage quota. Audited."""
+        hard = self.settings.storage_hard_max_gb
+        if storage_quota_gb is not None and (
+            isinstance(storage_quota_gb, bool) or not 1 <= int(storage_quota_gb) <= hard
+        ):
+            raise BackofficeError(
+                f"storage_quota_gb must be between 1 and the platform ceiling {hard} GB "
+                f"(STORAGE_HARD_MAX_GB), or null to use the default "
+                f"{self.settings.storage_default_quota_gb} GB"
+            )
+        with self._session_factory() as session, session.begin():
+            tenant = session.get(orm.Tenant, tenant_id)
+            if tenant is None:
+                raise BackofficeError(f"Tenant {tenant_id} not found")
+            config = dict(tenant.config or {})
+            old = tenant_quota_override_gb(config)
+            if storage_quota_gb is None:
+                config.pop(STORAGE_CONFIG_KEY, None)
+            else:
+                config[STORAGE_CONFIG_KEY] = int(storage_quota_gb)
+            tenant.config = config
+            self._record_audit(
+                session,
+                "tenant.storage_quota.update",
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                object_type="tenant",
+                object_id=str(tenant_id),
+                ip_address=ip_address,
+                user_agent=user_agent,
+                payload={"old_storage_quota_gb": old, "new_storage_quota_gb": storage_quota_gb},
+            )
+        return self.get_tenant_storage(tenant_id)
 
     def list_customer_tenants(self, customer_id: UUID) -> list[dict[str, Any]]:
         """Lists the tenants/installations a customer owns (via their issued licenses)."""

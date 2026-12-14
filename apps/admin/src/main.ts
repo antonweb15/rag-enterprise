@@ -195,8 +195,23 @@ interface WidgetSettings {
 
 type TabName = "dashboard" | "files" | "chunks" | "access" | "license" | "audit" | "playground" | "widget";
 
-// Mirrors ALLOWED_UPLOAD_EXTENSIONS / MAX_UPLOAD_MB in services/api/admin_app.py.
-const MAX_UPLOAD_MB = 50;
+// Effective limits come from GET /api/v1/admin/upload-policy (tenant limit set by the
+// platform superadmin, capped by UPLOAD_HARD_MAX_MB). UPLOAD_EXTENSIONS is only a fallback.
+interface UploadPolicy {
+  max_bytes: number;
+  limit_mb: number;
+  limit_source: "tenant" | "tenant_default" | "platform";
+  platform_limit_mb: number;
+  max_files: number;
+  allowed_extensions: string[];
+  limit_description: string;
+  // Total storage quota of the tenant (set by the platform superadmin).
+  storage_quota_bytes?: number;
+  storage_used_bytes?: number;
+  storage_used_percent?: number;
+  storage_quota_gb?: number;
+  storage_description?: string;
+}
 const UPLOAD_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt", ".md", ".html", ".htm", ".xlsx", ".csv", ".pptx", ".rtf", ".json"];
 
 class AdminSPA {
@@ -207,6 +222,7 @@ class AdminSPA {
   private currentTab: TabName = "dashboard";
   private documents: DocumentItem[] = [];
   private uploading = false;
+  private uploadPolicy: UploadPolicy | null = null;
   private docPollTimer = 0;
   private stats: DashboardStats | null = null;
   private license: LicenseStatus | null = null;
@@ -601,8 +617,10 @@ class AdminSPA {
         </div>
 
         <div id="drop-zone" style="border: 2px dashed var(--c-line); border-radius: 8px; padding: 24px; text-align: center; color: var(--c-muted); margin-bottom: 24px; background: var(--c-surf);">
-          Drag and drop files here (${UPLOAD_EXTENSIONS.join(", ")}; up to ${MAX_UPLOAD_MB} MB each)
+          Drag and drop files here (${(this.uploadPolicy?.allowed_extensions || UPLOAD_EXTENSIONS).join(", ")}${this.uploadPolicy ? `; up to ${this.uploadPolicy.limit_mb} MB each` : ""})
+          ${this.uploadPolicy ? `<div style="font-size: 12px; margin-top: 6px;">${escapeHtml(this.uploadPolicy.limit_description)}</div>` : ""}
         </div>
+        ${this.renderStorageBar()}
         <div id="upload-status" style="margin: -12px 0 20px 0; font-size: 14px;"></div>
 
         <table style="width: 100%; border-collapse: collapse; background: var(--c-surf); border-radius: 8px; overflow: hidden; border: 1px solid var(--c-line);">
@@ -1199,12 +1217,35 @@ class AdminSPA {
     if (files.length === 0 || this.uploading) return;
     const errors: string[] = [];
     const valid: File[] = [];
+    const policy = this.uploadPolicy;
+    const allowed = policy?.allowed_extensions || UPLOAD_EXTENSIONS;
+    if (policy && files.length > policy.max_files) {
+      this.setUploadStatus(
+        `❌ Too many files: ${files.length}. The platform allows at most ${policy.max_files} files per upload.`,
+      );
+      return;
+    }
     for (const f of files) {
       const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")).toLowerCase() : "";
       if (f.size === 0) errors.push(`${f.name}: file is empty`);
-      else if (f.size > MAX_UPLOAD_MB * 1024 * 1024) errors.push(`${f.name}: larger than ${MAX_UPLOAD_MB} MB`);
-      else if (!UPLOAD_EXTENSIONS.includes(ext)) errors.push(`${f.name}: unsupported type ${ext || "(none)"}`);
+      else if (policy && f.size > policy.max_bytes)
+        errors.push(`${f.name} (${(f.size / 1048576).toFixed(1)} MB) exceeds the limit. ${policy.limit_description}`);
+      else if (!allowed.includes(ext)) errors.push(`${f.name}: unsupported type ${ext || "(none)"}`);
       else valid.push(f);
+    }
+
+    if (policy?.storage_quota_bytes !== undefined && valid.length > 0) {
+      let used = policy.storage_used_bytes || 0;
+      const fits: File[] = [];
+      for (const f of valid) {
+        if (used + f.size <= policy.storage_quota_bytes) {
+          used += f.size;
+          fits.push(f);
+        } else {
+          errors.push(`${f.name}: does not fit into the organization storage. ${policy.storage_description || ""}`);
+        }
+      }
+      valid.splice(0, valid.length, ...fits);
     }
 
     let uploaded = 0;
@@ -1234,7 +1275,11 @@ class AdminSPA {
           else errors.push(`${r.file_name}: ${r.error}`);
         }
         if (!res.ok && results.length === 0) {
-          errors.push(`Upload failed (${res.status}): ${data?.error || res.statusText}`);
+          errors.push(
+            res.status === 413 && !data
+              ? "Upload rejected by the network gateway (proxy request-size limit), not by the platform policy. Contact your administrator."
+              : `Upload failed (${res.status}): ${data?.error || res.statusText}`,
+          );
         }
       } catch (err) {
         errors.push(`Network error: ${(err as Error).message}`);
@@ -1252,6 +1297,20 @@ class AdminSPA {
     if (errors.length > 0) parts.push(`❌ ${errors.map(escapeHtml).join("<br>❌ ")}`);
     this.setUploadStatus(parts.join("<br>"), errors.length > 0 ? "var(--c-danger)" : "var(--c-ok)");
     if (uploaded > 0) this.startDocumentPolling();
+  }
+
+  private renderStorageBar(): string {
+    const p = this.uploadPolicy;
+    if (!p || p.storage_quota_bytes === undefined) return "";
+    const pct = Math.min(100, p.storage_used_percent || 0);
+    const color = pct >= 95 ? "var(--c-danger)" : pct >= 80 ? "#d9a400" : "var(--c-ok)";
+    const usedGb = ((p.storage_used_bytes || 0) / 1073741824).toFixed(2);
+    return `<div style="margin: -12px 0 24px 0; font-size: 13px;" title="${escapeHtml(p.storage_description || "")}">
+      Storage: ${usedGb} of ${p.storage_quota_gb} GB (${pct}%)
+      <div style="height: 8px; background: var(--c-line); border-radius: 4px; margin-top: 4px;">
+        <div style="height: 8px; width: ${pct}%; background: ${color}; border-radius: 4px;"></div>
+      </div>
+    </div>`;
   }
 
   private startDocumentPolling(): void {
@@ -1287,6 +1346,10 @@ class AdminSPA {
   }
 
   private async loadDocuments(): Promise<void> {
+    try {
+      const pr = await this.apiRequest("/api/v1/admin/upload-policy");
+      if (pr.ok) this.uploadPolicy = await pr.json();
+    } catch {}
     const res = await this.apiRequest("/api/v1/admin/documents?per_page=100");
     if (res.ok) {
       const data = await res.json();

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from rag_core.contracts.enums import DeploymentMode
@@ -134,6 +134,30 @@ class Settings(BaseSettings):
     totp_required_for_admin: bool = True
     admin_rate_limit_per_minute: int = 120  # the private policy (separate from the public widget)
     widget_rate_limit_per_minute: int = 20  # the public policy
+    # Document upload limits (see packages/rag_core/admin/upload_policy.py).
+    # Hard platform ceiling: no tenant override can exceed it (anti-abuse guard).
+    upload_hard_max_mb: int = Field(default=2048, ge=1)
+    # Per-file limit for tenants without an individual override set by a superadmin.
+    upload_default_max_mb: int = Field(default=500, ge=1)
+    upload_max_files_per_request: int = Field(default=20, ge=1)
+    # Total storage quota per tenant (see packages/rag_core/admin/storage_policy.py).
+    storage_hard_max_gb: int = Field(default=1024, ge=1)
+    storage_default_quota_gb: int = Field(default=20, ge=1)
+    storage_warn_percent: int = Field(default=80, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _check_upload_limits(self) -> Settings:
+        if self.upload_default_max_mb > self.upload_hard_max_mb:
+            raise ValueError(
+                f"UPLOAD_DEFAULT_MAX_MB ({self.upload_default_max_mb}) must not exceed "
+                f"UPLOAD_HARD_MAX_MB ({self.upload_hard_max_mb})"
+            )
+        if self.storage_default_quota_gb > self.storage_hard_max_gb:
+            raise ValueError(
+                f"STORAGE_DEFAULT_QUOTA_GB ({self.storage_default_quota_gb}) must not exceed "
+                f"STORAGE_HARD_MAX_GB ({self.storage_hard_max_gb})"
+            )
+        return self
 
     # Vector Store & Object Storage ports
     vector_store_provider: Literal["pgvector", "qdrant", "chroma"] = "pgvector"

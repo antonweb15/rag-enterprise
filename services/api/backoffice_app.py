@@ -418,6 +418,62 @@ class BackofficeAPIApp:
             await self._json(send, box.model_dump(mode="json"), 201)
             return
 
+        # --- per-tenant total storage quota (superadmin; capped by STORAGE_HARD_MAX_GB) ---
+        if sub.startswith("/tenants/") and sub.endswith("/storage"):
+            target_tenant_id = UUID(sub.split("/")[2])
+            if method == "GET":
+                self._guard(method, headers, BackofficeCapability.TENANT_PROVISION)
+                await self._json(send, self.service.get_tenant_storage(target_tenant_id))
+                return
+            if method == "PUT":
+                user = self._guard(method, headers, BackofficeCapability.TENANT_PROVISION)
+                body = await self._read_json(receive)
+                if "storage_quota_gb" not in body:
+                    raise ValueError("storage_quota_gb is required (integer GB or null)")
+                raw_quota = body["storage_quota_gb"]
+                if raw_quota is not None and (
+                    isinstance(raw_quota, bool) or not isinstance(raw_quota, int)
+                ):
+                    raise ValueError("storage_quota_gb must be an integer number of GB or null")
+                quota_info = self.service.set_tenant_storage_quota(
+                    target_tenant_id,
+                    raw_quota,
+                    actor_user_id=user.id,
+                    actor_email=user.email,
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                )
+                await self._json(send, quota_info)
+                return
+
+        # --- per-tenant document upload limit (superadmin; capped by UPLOAD_HARD_MAX_MB) ---
+        if sub.startswith("/tenants/") and sub.endswith("/upload-limit"):
+            target_tenant_id = UUID(sub.split("/")[2])
+            if method == "GET":
+                self._guard(method, headers, BackofficeCapability.TENANT_PROVISION)
+                await self._json(send, self.service.get_tenant_upload_limit(target_tenant_id))
+                return
+            if method == "PUT":
+                user = self._guard(method, headers, BackofficeCapability.TENANT_PROVISION)
+                body = await self._read_json(receive)
+                if "max_upload_mb" not in body:
+                    raise ValueError("max_upload_mb is required (integer MB or null for default)")
+                raw_limit = body["max_upload_mb"]
+                if raw_limit is not None and (
+                    isinstance(raw_limit, bool) or not isinstance(raw_limit, int)
+                ):
+                    raise ValueError("max_upload_mb must be an integer number of MB or null")
+                limit_info = self.service.set_tenant_upload_limit(
+                    target_tenant_id,
+                    raw_limit,
+                    actor_user_id=user.id,
+                    actor_email=user.email,
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                )
+                await self._json(send, limit_info)
+                return
+
         # --- break-glass impersonation (§5 /tenants/{id}/impersonate; entry + exit audited) ---
         if sub.startswith("/tenants/") and sub.endswith("/impersonate") and method == "POST":
             user = self._guard(method, headers, BackofficeCapability.IMPERSONATE)

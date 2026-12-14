@@ -16,8 +16,10 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import hashlib
 import hmac
 import json
 import logging
@@ -46,6 +48,18 @@ from rag_core.admin.auth import (
     verify_totp_code,
 )
 from rag_core.admin.service import AdminService
+from rag_core.admin.storage_policy import (
+    StoragePolicy,
+    load_storage_policy,
+    storage_quota_error,
+)
+from rag_core.admin.upload_policy import (
+    ALLOWED_UPLOAD_EXTENSIONS,
+    MB,
+    UploadPolicy,
+    file_too_large_error,
+    resolve_upload_policy,
+)
 from rag_core.channels.rate_limit import InMemoryRateLimiter
 from rag_core.contracts.enums import (
     AccessLevel,
@@ -77,24 +91,6 @@ from rag_core.db.session import SessionFactory, build_session_factory
 from rag_core.tenancy.resolver import normalize_slug
 
 logger = logging.getLogger(__name__)
-
-MAX_UPLOAD_MB = 50
-ALLOWED_UPLOAD_EXTENSIONS = frozenset(
-    {
-        ".pdf",
-        ".docx",
-        ".doc",
-        ".txt",
-        ".md",
-        ".html",
-        ".htm",
-        ".xlsx",
-        ".csv",
-        ".pptx",
-        ".rtf",
-        ".json",
-    }
-)
 
 
 def _sanitize_file_name(name: str) -> str:
@@ -576,6 +572,16 @@ class AdminAPIApp:
             return
 
         # Documents CRUD (§5, §7)
+        if method == "GET" and path == "/api/v1/admin/upload-policy":
+            user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
+            policy = await asyncio.to_thread(self._upload_policy, user.tenant_id)
+            data = policy.to_dict()
+            if user.tenant_id is not None:
+                storage = await asyncio.to_thread(self._storage_policy, user.tenant_id)
+                data.update(storage.to_dict())
+            await self._send_json(send, data)
+            return
+
         if path == "/api/v1/admin/documents":
             if method == "GET":
                 user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
@@ -1284,10 +1290,18 @@ class AdminAPIApp:
     ) -> None:
         """Accepts ``multipart/form-data`` (``files`` + ``access_level``) or legacy JSON
         (``file_name`` + ``content_b64``); validates, stores, enqueues and reports per file."""
-        max_bytes = MAX_UPLOAD_MB * 1024 * 1024
-        raw = await self._read_body(receive, limit=max_bytes * 10 + 1024 * 1024)
+        policy = await asyncio.to_thread(self._upload_policy, tenant_id)
+        max_bytes = policy.max_bytes
+        request_limit = policy.platform_limit_mb * MB + MB
+        raw = await self._read_body(receive, limit=request_limit)
         if raw is None:
-            await self._send_upload_error(send, 413, "file_too_large", "Request is too large")
+            await self._send_upload_error(
+                send,
+                413,
+                "request_too_large",
+                f"Request exceeds the platform ceiling of {policy.platform_limit_mb} MB per "
+                f"request (UPLOAD_HARD_MAX_MB). Upload fewer or smaller files at a time.",
+            )
             return
         content_type = headers.get("content-type", "")
         try:
@@ -1299,6 +1313,22 @@ class AdminAPIApp:
         if not files:
             await self._send_upload_error(send, 400, "no_files", "No files in request")
             return
+        if len(files) > policy.max_files:
+            await self._send_upload_error(
+                send,
+                413,
+                "too_many_files",
+                f"Too many files: {len(files)}. The platform allows at most "
+                f"{policy.max_files} files per upload (UPLOAD_MAX_FILES_PER_REQUEST).",
+            )
+            return
+
+        storage: StoragePolicy | None = None
+        known_hashes: set[str] = set()
+        if tenant_id is not None:
+            storage = await asyncio.to_thread(self._storage_policy, tenant_id)
+            known_hashes = await asyncio.to_thread(self._tenant_hashes, tenant_id)
+        used_bytes = storage.used_bytes if storage is not None else 0
 
         results: list[dict[str, Any]] = []
         for raw_name, content, mime in files:
@@ -1308,16 +1338,17 @@ class AdminAPIApp:
                 results.append(_upload_err(file_name, 400, "empty_file", "File is empty"))
                 continue
             if len(content) > max_bytes:
-                results.append(
-                    _upload_err(
-                        file_name, 413, "file_too_large", f"File exceeds {MAX_UPLOAD_MB} MB"
-                    )
-                )
+                results.append(file_too_large_error(policy, file_name, len(content)))
                 continue
             if ext not in ALLOWED_UPLOAD_EXTENSIONS:
                 results.append(
                     _upload_err(file_name, 415, "unsupported_type", f"Unsupported type: {ext}")
                 )
+                continue
+            content_hash = hashlib.sha256(content).hexdigest()
+            is_new = content_hash not in known_hashes
+            if storage is not None and is_new and used_bytes + len(content) > storage.quota_bytes:
+                results.append(storage_quota_error(storage, file_name, len(content), used_bytes))
                 continue
             if not mime or mime == "application/octet-stream":
                 mime = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
@@ -1338,6 +1369,9 @@ class AdminAPIApp:
                 message = str(exc) or type(exc).__name__
                 results.append(_upload_err(file_name, 502, "upload_failed", message))
                 continue
+            if is_new:
+                used_bytes += len(content)
+                known_hashes.add(content_hash)
             results.append(
                 {
                     "file_name": file_name,
@@ -1352,9 +1386,31 @@ class AdminAPIApp:
         if len(results) == 1 and ok:
             payload.update(ok[0]["document"])  # backwards-compatible single-document shape
         elif not ok:
-            payload["error"] = results[0]["error"]
-            payload["code"] = results[0]["code"]
+            first = {k: v for k, v in results[0].items() if k not in ("status", "http_status")}
+            payload.update(first)
         await self._send_json(send, payload, status=status)
+
+    def _storage_policy(self, tenant_id: UUID) -> StoragePolicy:
+        with self.session_factory() as session:
+            return load_storage_policy(session, self.settings, tenant_id)
+
+    def _tenant_hashes(self, tenant_id: UUID) -> set[str]:
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(orm.Document.content_hash).where(orm.Document.tenant_id == tenant_id)
+            ).all()
+        return {r[0] for r in rows}
+
+    def _upload_policy(self, tenant_id: UUID | None) -> UploadPolicy:
+        """Effective upload policy: tenant override (backoffice) capped by the platform."""
+        config: dict[str, Any] | None = None
+        if tenant_id is not None:
+            with self.session_factory() as session:
+                row = session.execute(
+                    select(orm.Tenant.config).where(orm.Tenant.id == tenant_id)
+                ).first()
+            config = dict(row[0] or {}) if row is not None else None
+        return resolve_upload_policy(self.settings, config)
 
     async def _send_upload_error(
         self, send: Callable[[dict[str, Any]], Any], status: int, code: str, message: str
