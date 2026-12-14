@@ -17,15 +17,17 @@ the step-by-step rollback with real commands in `ops/private/ROLLBACK.md` (both 
 Automatic: push to main → CI → workflow `Deploy Cloud` (`.github/workflows/deploy-cloud.yml`):
 1. builds the image and pushes it to GHCR tagged `cloud-<sha>` (immutable) and `cloud-latest`;
 2. copies `docker-compose.prod.yml`, `Caddyfile`, `apps/landing`, `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/_deploy_lib.sh` to the VPS;
-3. runs `./scripts/deploy.sh ghcr.io/<owner>/<repo>:cloud-<sha>` on the VPS.
+3. waits for VPS SSH with retries (scp/ssh have timeouts), then runs `./scripts/deploy.sh ghcr.io/<owner>/<repo>:cloud-<sha>` on the VPS.
 
 `scripts/deploy.sh <image>`:
 1. refuses to deploy `latest` / `cloud-latest`;
-2. dumps the DB to `backups/deploy/pre-cloud-<sha>.sql.gz` (last 10 kept);
-3. remembers the current image in `.deploy/previous`;
-4. `docker compose pull && up -d`, recreates `caddy`;
-5. waits up to 120 s (`HEALTH_TIMEOUT`) for all services to be `running` and `healthy`;
-6. on success writes the image to `.deploy/current`; on failure **rolls back automatically** to the previous image.
+2. disk guard: if free space < `MIN_FREE_GB` (default 5) it prunes unused docker images/build cache; still low → abort, nothing changed;
+3. `docker compose pull` **before** touching containers; pull failure → abort, nothing changed;
+4. dumps the DB to `backups/deploy/pre-cloud-<sha>.sql.gz` (last `KEEP_DUMPS`=5 kept);
+5. remembers the current image in `.deploy/previous`;
+6. `docker compose up -d`, recreates `caddy`;
+7. waits up to 120 s (`HEALTH_TIMEOUT`) for all services to be `running` and `healthy`;
+8. on success writes the image to `.deploy/current` and prunes all unused images/build cache (only the running image stays on disk); on failure **rolls back automatically** to the previous image.
 
 Every action is logged to `/opt/rag/.deploy/history.log`.
 
@@ -68,10 +70,13 @@ on the new schema and `rollback.sh` without `--with-db` is enough.
 | `migrate` failed | `docker compose logs migrate`; DSN in `.env`; after fixing — rerun `deploy.sh`. If the schema is partially changed — `rollback.sh --with-db`. |
 | Magic-link emails not delivered | Brevo SMTP settings in `.env`/tenant channel, Brevo limits and logs, `widget-api` logs. |
 | Service `unhealthy` | `docker compose logs <service>`; `deploy.sh` rolls back itself, otherwise `rollback.sh`. |
-| `pull` fails | `docker login ghcr.io` (GHCR token), whether tag `cloud-<sha>` exists. |
+| `pull` fails | `docker login ghcr.io` (GHCR token), whether tag `cloud-<sha>` exists. Nothing was changed on the server. |
+| `deploy ABORTED ... low disk` | `df -h /`; `docker system df`; free space manually, rerun. |
+| Document stuck in `pending`/`processing` | `ingestion-worker` logs (import errors are surfaced at start); the admin file manager marks stalled steps; the worker claims admin-created `PENDING` rows. |
+| Admin shows old UI after deploy | `index.html` is served `no-cache`, assets are hashed/immutable — hard-reload once. |
 
 ## 6. Backups
-- Pre-deploy dumps: `/opt/rag/backups/deploy/*.sql.gz` (last 10) — created by `deploy.sh`.
+- Pre-deploy dumps: `/opt/rag/backups/deploy/*.sql.gz` (last 5, `KEEP_DUMPS`) — created by `deploy.sh`.
 - Scheduled application backups: volume `backups` (`/app/backups` in containers).
 - Manual restore: `./scripts/rollback.sh --with-db` (for the current deploy) or
   `gunzip -c <dump>.sql.gz | psql "<POSTGRES_DSN without +psycopg>"`.

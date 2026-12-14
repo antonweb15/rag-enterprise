@@ -75,7 +75,7 @@ The admin panel is the system's **private operator contour**: through it the ten
 ### 4.1. Mechanism
 - **Library**: `fastapi-users` on top of `SQLAlchemy 2.0` (the same DB, the same schema, the same code path for SaaS and Box — without an external GoTrue/Supabase Auth, which is impossible in air-gapped).
 - **Login methods**: email + password (Argon2id), **TOTP 2FA** (Google Authenticator / 1Password), OAuth2 / OIDC SSO (a corporate provider) — optionally by `features`.
-- **Session transport**: `CookieTransport` — a cookie with the flags `HttpOnly`, `Secure`, `SameSite=Lax`, a restricted `Path=/api/v1` and a TTL of 60 minutes (refresh — via a sliding update).
+- **Session transport**: `CookieTransport` — a cookie with the flags `HttpOnly`, `Secure`, `SameSite=Lax`, a restricted `Path=/api/v1` and a TTL of `SESSION_TTL_SECONDS` (prod: 3600 = 1 h; dev/test: 86400). **Rolling session**: `GET /auth/me` re-issues the JWT cookie once more than half of the TTL has elapsed; the SPA pings `/auth/me` periodically (keepalive) while open.
 - **CSRF**: a double-submit cookie / an `X-CSRF-Token` header on all unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`).
 - **Forbidden**: ⛔ **do not store the JWT in `localStorage` / `sessionStorage`** and do not pass it in `Authorization: Bearer` from the SPA. A single XSS in the admin panel = a full takeover of the contour with the right to delete data and replace the license.
 
@@ -109,8 +109,8 @@ The admin panel is the system's **private operator contour**: through it the ten
 |---|---|---|---|---|
 | `GET` | `/config` | — | `AdminConfig` | Runtime config: `deployment_mode`, `features`, `branding` |
 | `GET` | `/documents` | `?status=&q=&page=&per_page=` | `Page[DocumentListItem]` | Document list with pagination and a status filter |
-| `POST` | `/documents/upload` | `multipart/form-data` (files/folders, `access_level`, `content_hash`) | `List[DocumentListItem]` | Upload to `BaseObjectStorage` + enqueue `process_document_task` |
-| `DELETE` | `/documents/{id}` | — | `204` | Cascade delete: the storage object + `documents` + parent/child chunks + vectors |
+| `POST` | `/documents/upload` | `multipart/form-data` (files/folders, `access_level`, `content_hash`) | `List[DocumentListItem]` | Upload to the configured `BaseObjectStorage` (R2/S3 in cloud) + enqueue `process_document_task`; early `413` by `Content-Length` over the tenant upload limit |
+| `DELETE` | `/documents/{id}` | — | `204` | Cascade delete: the storage object (R2/S3) + `documents` + parent/child chunks + vectors |
 | `POST` | `/documents/{id}/reindex` | — | `DocumentListItem` | Force reindex (reset the status to `pending`) |
 | `GET` | `/documents/{id}/chunks` | `?include_vectors=false&chunk_id=` | `List[ChunkView]` | View the parent/child structure; vectors — only via an explicit flag |
 | `PATCH` | `/documents/{id}/access-level` | `{access_level}` | `DocumentListItem` | **Re-classification**: change the document's level; the cascade in parent/child is transactional (the `cascade_access_level` trigger) |
@@ -166,9 +166,11 @@ Every rights mutation writes `audit_log` with an `action` from the set: `documen
 1. Drag & Drop of files **and folders** (`webkitdirectory`) in the SPA; for each file the client computes `sha256` and pre-asks the backend about a duplicate — re-upload is not performed.
 2. The file is saved via `BaseObjectStorage.put(tenant_id, ...)` with a per-tenant prefix (`{tenant_id}/...`), after which a record is created in `documents` with the `pending` status.
 3. The task `process_document_task(tenant_id, storage_ref, content_hash, access_level)` is enqueued.
-4. Document statuses: `pending → processing → indexed | failed` (in the UI the worker's sub-stages are additionally detailed: Docling parsing → Parent/Child splitter → BGE-M3 embeddings → writing to `BaseVectorStore`).
+4. Document statuses: `pending → processing → indexed | failed`. The worker **claims** the `pending` row created by the admin (does not skip it as a duplicate) and records per-step progress (Docling parsing → Parent/Child splitter → BGE-M3 embeddings → writing to `BaseVectorStore`; `rag_core/ingestion/progress.py`). Errors are stored as human-readable messages; the file manager flags a document as **stalled** if its progress has not changed for too long. Upload state and polling survive tab switches in the SPA.
+   - The taskiq broker uses a plain `postgresql://` DSN (the SQLAlchemy `+psycopg` suffix is stripped for asyncpg); `taskiq<0.13` is pinned for `taskiq-pg 0.2`.
 5. Deletion — strictly cascading and transactional: the storage object → `child_chunks` → `parent_chunks` → `documents` (DB cascades `ON DELETE CASCADE` + explicit vector deletion if the vector store is external).
 6. Quotas (`max_documents`, storage volume) are checked **before** writing, on the backend, via `enforce_quota`.
+7. Per-tenant limits (`rag_core/admin/upload_policy.py`, `storage_policy.py`): max file size (`UPLOAD_DEFAULT_MAX_MB`, capped by `UPLOAD_HARD_MAX_MB`), files per request (`UPLOAD_MAX_FILES_PER_REQUEST`), storage quota (`STORAGE_DEFAULT_QUOTA_GB`, capped by `STORAGE_HARD_MAX_GB`, warning at `STORAGE_WARN_PERCENT`). Per-tenant overrides are set by the vendor in the backoffice (`core/vendor_backoffice.md` §5).
 
 ---
 
@@ -195,6 +197,7 @@ Every rights mutation writes `audit_log` with an `action` from the set: `documen
 - **Fallback**: polling `documents.status` (interval 2-3 s) on connection start and in environments without `LISTEN` access.
 - ⛔ **In-memory pub/sub is forbidden**: with `uvicorn --workers N` events from the Taskiq worker are not visible to the process serving the SSE connection.
 - On the SSE stream start the client is given a snapshot of the current statuses, then — only deltas (`event: document_status`).
+- The SSE stream is closed when the client disconnects; auth DB lookups run off the event loop.
 
 ---
 

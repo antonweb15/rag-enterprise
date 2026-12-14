@@ -74,6 +74,8 @@ Full DDL is in [`storage_schema.md`](./storage_schema.md) §2.2; the Pydantic co
 | `POST` | `/licenses/{id}/extend` | `{expires_at}` | `LicenseStatus` | Renewal |
 | `POST` | `/licenses/{id}/upgrade` | `{plan, limits, features}` | `LicenseStatus` | Plan upgrade/downgrade |
 | `GET` | `/box-deployments` | `?stale_hours=&customer_id=` | `Page[BoxDeployment]` | Box registry, filtered by "silent" heartbeats |
+| `GET`/`PUT` | `/tenants/{id}/storage` | `{storage_quota_gb: number \| null}` | Storage usage + quota | Per-tenant storage quota override (`null` = default `STORAGE_DEFAULT_QUOTA_GB`, capped by `STORAGE_HARD_MAX_GB`); `tenant.provision` capability |
+| `GET`/`PUT` | `/tenants/{id}/upload-limit` | `{max_upload_mb: number \| null}` | Effective upload limit | Per-tenant max file size override (`null` = default `UPLOAD_DEFAULT_MAX_MB`, capped by `UPLOAD_HARD_MAX_MB`); `tenant.provision` capability |
 | `POST` | `/tenants/{id}/impersonate` | `ImpersonationGrant` | `ImpersonationGrant` | Break-glass entry (short scope, written to the audit) |
 | `GET` | `/audit-log` | `?actor=&action=&tenant=&page=` | `Page[AuditLogEntry]` | Global audit, including impersonation |
 | `GET`/`POST` | `/users` | `BackofficeUser` | — | Managing backoffice users (`superadmin` only) |
