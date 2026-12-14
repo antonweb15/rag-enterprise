@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import hashlib
 import hmac
 import json
@@ -1516,10 +1517,8 @@ class AdminAPIApp:
                 )
         finally:
             watcher.cancel()
-            try:
+            with contextlib.suppress(RuntimeError, asyncio.CancelledError):
                 await gen.aclose()
-            except (RuntimeError, asyncio.CancelledError):
-                pass
 
     # -------------------------------------------------------------------------
     # Static SPA file distribution with Path Traversal Protection
