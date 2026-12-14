@@ -67,8 +67,7 @@ def build_broker(postgres_dsn: str) -> Any:
         from taskiq_pg import AsyncpgBroker
     except ImportError as exc:  # pragma: no cover - exercised only without the heavy dep
         raise RuntimeError(
-            "taskiq-pg is not installed; install it to run the ingest worker "
-            "(pip install taskiq-pg)"
+            f"taskiq-pg import failed ({exc}); check taskiq/taskiq-pg versions"
         ) from exc
     return AsyncpgBroker(dsn=postgres_dsn)
 
