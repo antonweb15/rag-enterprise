@@ -127,3 +127,6 @@ langfuse_cache/
 
 # Stray images in the repo root
 /*.png
+
+# local test file
+Price Recool.pdf

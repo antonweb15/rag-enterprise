@@ -582,6 +582,18 @@ class AdminAPIApp:
             await self._send_json(send, data)
             return
 
+        # Documented alias (core/admin_panel.md) used by the admin SPA.
+        if path == "/api/v1/admin/documents/upload" and method == "POST":
+            user, token = await self._authenticate_request(
+                headers, required_role=AdminRole.OPERATOR
+            )
+            self._verify_csrf(method, headers, token)
+            tenant_id = user.tenant_id or uuid4()
+            await self._handle_document_upload(
+                receive, send, headers, tenant_id, user, client_ip, user_agent
+            )
+            return
+
         if path == "/api/v1/admin/documents":
             if method == "GET":
                 user, _ = await self._authenticate_request(headers, required_role=AdminRole.VIEWER)
