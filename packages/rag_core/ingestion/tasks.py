@@ -102,3 +102,31 @@ def register_process_document_task(
         return status.value
 
     return process_document_task  # type: ignore[no-any-return]
+
+
+# A producer-side callable: (tenant_id, storage_ref, content_hash, access_level) -> None.
+IngestEnqueuer = Callable[[UUID, str, str, int], Awaitable[None]]
+
+
+def build_task_enqueuer(postgres_dsn: str) -> IngestEnqueuer:
+    """Builds a producer that enqueues ``process_document_task`` by name (no worker started).
+
+    The broker is created lazily on first use and started once; the API never imports the
+    pipeline - it only kicks the task by its canonical name onto the shared Postgres queue.
+    """
+    state: dict[str, Any] = {}
+
+    async def enqueue(
+        tenant_id: UUID, storage_ref: str, content_hash: str, access_level: int
+    ) -> None:
+        if "broker" not in state:
+            broker = build_broker(postgres_dsn)
+            await broker.startup()
+            state["broker"] = broker
+        from taskiq.kicker import AsyncKicker
+
+        await AsyncKicker(
+            task_name=PROCESS_DOCUMENT_TASK_NAME, broker=state["broker"], labels={}
+        ).kiq(str(tenant_id), storage_ref, content_hash, int(access_level))
+
+    return enqueue

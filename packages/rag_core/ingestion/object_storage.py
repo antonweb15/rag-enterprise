@@ -8,6 +8,7 @@ at composition time by ``Settings.object_storage_provider`` via :func:`build_obj
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from uuid import UUID
@@ -165,8 +166,13 @@ class S3ObjectStorage(BaseObjectStorage):
     ) -> str:
         object_key = self._object_key(tenant_id, key)
         extra = {"ContentType": content_type} if content_type else {}
-        self._get_client().put_object(  # type: ignore[attr-defined]
-            Bucket=self._bucket, Key=object_key, Body=data, **extra
+        client = self._get_client()
+        await asyncio.to_thread(
+            client.put_object,  # type: ignore[attr-defined]
+            Bucket=self._bucket,
+            Key=object_key,
+            Body=data,
+            **extra,
         )
         return f"s3://{self._bucket}/{object_key}"
 

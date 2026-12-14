@@ -95,8 +95,10 @@ class AdminService:
         settings: Settings | None = None,
         embedder: BaseEmbedder | None = None,
         retriever: BaseRetriever | None = None,
+        enqueue_ingest: Callable[[UUID, str, str, int], Any] | None = None,
     ) -> None:
         self._session_factory = session_factory
+        self.enqueue_ingest = enqueue_ingest
         self.settings = settings or Settings()
         self.storage = object_storage or LocalObjectStorage(self.settings.object_storage_local_root)
         self.embedder = embedder
@@ -661,7 +663,7 @@ class AdminService:
             tenant_id=tenant_id, key=key, data=content, content_type=mime_type
         )
 
-        return await asyncio.to_thread(
+        item = await asyncio.to_thread(
             self._create_document_record_sync,
             tenant_id,
             file_name,
@@ -675,6 +677,35 @@ class AdminService:
             ip_address,
             user_agent,
         )
+        await self._enqueue(tenant_id, item.source_uri, content_hash, int(item.access_level))
+        return item
+
+    async def _enqueue(
+        self, tenant_id: UUID, storage_ref: str, content_hash: str, access_level: int
+    ) -> None:
+        """Hands the document to the ingest queue; on failure marks it FAILED (never silent)."""
+        if self.enqueue_ingest is None:
+            logger.warning("ingest enqueue is not configured; document stays pending")
+            return
+        try:
+            await self.enqueue_ingest(tenant_id, storage_ref, content_hash, access_level)
+        except Exception as exc:
+            logger.exception("failed to enqueue ingest for tenant=%s ref=%s", tenant_id, storage_ref)
+            await asyncio.to_thread(
+                self._mark_failed_sync, tenant_id, content_hash, f"enqueue failed: {exc}"
+            )
+            raise
+
+    def _mark_failed_sync(self, tenant_id: UUID, content_hash: str, message: str) -> None:
+        with self._session_factory() as session, session.begin():
+            session.execute(
+                update(models.Document)
+                .where(
+                    models.Document.tenant_id == tenant_id,
+                    models.Document.content_hash == content_hash,
+                )
+                .values(status=str(DocumentStatus.FAILED), error_message=message[:1000])
+            )
 
     def _create_document_record_sync(
         self,
@@ -818,7 +849,7 @@ class AdminService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> None:
-        await asyncio.to_thread(
+        ref = await asyncio.to_thread(
             self._reindex_document_sync,
             tenant_id,
             document_id,
@@ -827,6 +858,7 @@ class AdminService:
             ip_address,
             user_agent,
         )
+        await self._enqueue(tenant_id, *ref)
 
     def _reindex_document_sync(
         self,
@@ -836,7 +868,7 @@ class AdminService:
         actor_email: str | None,
         ip_address: str | None,
         user_agent: str | None,
-    ) -> None:
+    ) -> tuple[str, str, int]:
         with self._session_factory() as session, session.begin():
             doc = session.execute(
                 select(models.Document).where(
@@ -876,6 +908,7 @@ class AdminService:
                 user_agent=user_agent,
                 payload={"status": "pending"},
             )
+            return doc.source_uri, doc.content_hash, int(doc.access_level)
 
     async def reclassify_document(
         self,

@@ -17,6 +17,7 @@ Features:
 from __future__ import annotations
 
 import base64
+import binascii
 import hmac
 import json
 import logging
@@ -24,6 +25,8 @@ import mimetypes
 import re
 import secrets
 from collections.abc import Callable
+from email import policy as email_policy
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -75,6 +78,56 @@ from rag_core.tenancy.resolver import normalize_slug
 
 logger = logging.getLogger(__name__)
 
+MAX_UPLOAD_MB = 50
+ALLOWED_UPLOAD_EXTENSIONS = frozenset(
+    {".pdf", ".docx", ".doc", ".txt", ".md", ".html", ".htm", ".xlsx", ".csv", ".pptx", ".rtf", ".json"}
+)
+
+
+def _sanitize_file_name(name: str) -> str:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(ch for ch in base if ch.isprintable()).strip().strip(".")
+    return base[:200] or "unnamed.bin"
+
+
+def _upload_err(file_name: str, http_status: int, code: str, message: str) -> dict[str, Any]:
+    return {
+        "file_name": file_name,
+        "status": "error",
+        "http_status": http_status,
+        "code": code,
+        "error": message,
+    }
+
+
+def _parse_upload(raw: bytes, content_type: str) -> tuple[list[tuple[str, bytes, str]], str | None]:
+    """Returns ``([(file_name, content, mime)], access_level)`` from multipart or JSON bodies."""
+    if content_type.lower().startswith("multipart/form-data"):
+        msg = BytesParser(policy=email_policy.HTTP).parsebytes(
+            b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + raw
+        )
+        if not msg.is_multipart():
+            raise ValueError("Malformed multipart body")
+        files: list[tuple[str, bytes, str]] = []
+        access: str | None = None
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            filename = part.get_filename()
+            data = part.get_payload(decode=True) or b""
+            if filename is not None:
+                files.append((filename, data, part.get_content_type()))
+            elif name == "access_level":
+                access = data.decode("utf-8").strip()
+        return files, access
+    body = json.loads(raw.decode("utf-8")) if raw else {}
+    if not isinstance(body, dict):
+        raise ValueError("JSON body must be an object")
+    content_b64 = body.get("content_b64") or ""
+    content = base64.b64decode(content_b64, validate=True) if content_b64 else b""
+    files = [(str(body.get("file_name") or "unnamed.bin"), content, str(body.get("mime_type") or ""))]
+    access_val = body.get("access_level")
+    return files, None if access_val is None else str(access_val)
+
 
 def _parse_cookies(cookie_header: str) -> dict[str, str]:
     cookies: dict[str, str] = {}
@@ -99,10 +152,16 @@ class AdminAPIApp:
     ) -> None:
         self.settings = settings or Settings()
         self.session_factory = session_factory or build_session_factory(self.settings.postgres_dsn)
+        enqueuer = None
+        if self.settings.postgres_dsn.startswith("postgres"):
+            from rag_core.ingestion.tasks import build_task_enqueuer
+
+            enqueuer = build_task_enqueuer(self.settings.postgres_dsn)
         self.service = admin_service or AdminService(
             session_factory=self.session_factory,
             object_storage=object_storage,
             settings=self.settings,
+            enqueue_ingest=enqueuer,
         )
         self.rate_limiter = InMemoryRateLimiter(
             max_requests_per_minute=self.settings.admin_rate_limit_per_minute
@@ -531,7 +590,7 @@ class AdminAPIApp:
                 self._verify_csrf(method, headers, token)
                 tenant_id = user.tenant_id or uuid4()
                 await self._handle_document_upload(
-                    receive, send, tenant_id, user, client_ip, user_agent
+                    receive, send, headers, tenant_id, user, client_ip, user_agent
                 )
                 return
 
@@ -1202,30 +1261,99 @@ class AdminAPIApp:
         self,
         receive: Callable[[], Any],
         send: Callable[[dict[str, Any]], Any],
+        headers: dict[str, str],
         tenant_id: UUID,
         user: AdminUserRead,
         client_ip: str,
         user_agent: str | None,
     ) -> None:
-        body = await self._read_json(receive)
-        file_name = body.get("file_name", "unnamed.bin")
-        content_b64 = body.get("content_b64", "")
-        access_level_int = int(body.get("access_level", 0))
-        mime_type = body.get("mime_type", "application/octet-stream")
+        """Accepts ``multipart/form-data`` (``files`` + ``access_level``) or legacy JSON
+        (``file_name`` + ``content_b64``); validates, stores, enqueues and reports per file."""
+        max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+        raw = await self._read_body(receive, limit=max_bytes * 10 + 1024 * 1024)
+        if raw is None:
+            await self._send_upload_error(send, 413, "file_too_large", "Request is too large")
+            return
+        content_type = headers.get("content-type", "")
+        try:
+            files, access_raw = _parse_upload(raw, content_type)
+            access_level = AccessLevel(int(access_raw or 0))
+        except (ValueError, binascii.Error) as exc:
+            await self._send_upload_error(send, 400, "bad_request", str(exc))
+            return
+        if not files:
+            await self._send_upload_error(send, 400, "no_files", "No files in request")
+            return
 
-        content = base64.b64decode(content_b64)
-        doc_item = await self.service.upload_document(
-            tenant_id=tenant_id,
-            file_name=file_name,
-            content=content,
-            mime_type=mime_type,
-            access_level=AccessLevel(access_level_int),
-            actor_user_id=user.id,
-            actor_email=user.email,
-            ip_address=client_ip,
-            user_agent=user_agent,
-        )
-        await self._send_json(send, doc_item.model_dump(mode="json"), status=201)
+        results: list[dict[str, Any]] = []
+        for raw_name, content, mime in files:
+            file_name = _sanitize_file_name(raw_name)
+            ext = Path(file_name).suffix.lower()
+            if not content:
+                results.append(_upload_err(file_name, 400, "empty_file", "File is empty"))
+                continue
+            if len(content) > max_bytes:
+                results.append(
+                    _upload_err(
+                        file_name, 413, "file_too_large", f"File exceeds {MAX_UPLOAD_MB} MB"
+                    )
+                )
+                continue
+            if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+                results.append(
+                    _upload_err(file_name, 415, "unsupported_type", f"Unsupported type: {ext}")
+                )
+                continue
+            if not mime or mime == "application/octet-stream":
+                mime = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+            try:
+                doc_item = await self.service.upload_document(
+                    tenant_id=tenant_id,
+                    file_name=file_name,
+                    content=content,
+                    mime_type=mime,
+                    access_level=access_level,
+                    actor_user_id=user.id,
+                    actor_email=user.email,
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                )
+            except Exception as exc:
+                logger.exception("upload failed tenant=%s file=%s", tenant_id, file_name)
+                message = str(exc) or type(exc).__name__
+                results.append(_upload_err(file_name, 502, "upload_failed", message))
+                continue
+            results.append(
+                {"file_name": file_name, "status": "ok", "document": doc_item.model_dump(mode="json")}
+            )
+
+        ok = [r for r in results if r["status"] == "ok"]
+        if ok:
+            status = 201
+        else:
+            status = int(results[0]["http_status"])
+        payload: dict[str, Any] = {"results": results}
+        if len(results) == 1 and ok:
+            payload.update(ok[0]["document"])  # backwards-compatible single-document shape
+        elif not ok:
+            payload["error"] = results[0]["error"]
+            payload["code"] = results[0]["code"]
+        await self._send_json(send, payload, status=status)
+
+    async def _send_upload_error(
+        self, send: Callable[[dict[str, Any]], Any], status: int, code: str, message: str
+    ) -> None:
+        await self._send_json(send, {"error": message, "code": code}, status=status)
+
+    async def _read_body(self, receive: Callable[[], Any], limit: int) -> bytes | None:
+        body = b""
+        while True:
+            message = await receive()
+            body += message.get("body", b"")
+            if len(body) > limit:
+                return None
+            if not message.get("more_body", False):
+                return body
 
     # -------------------------------------------------------------------------
     # SSE Live Ingest Stream

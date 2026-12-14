@@ -195,6 +195,10 @@ interface WidgetSettings {
 
 type TabName = "dashboard" | "files" | "chunks" | "access" | "license" | "audit" | "playground" | "widget";
 
+// Mirrors ALLOWED_UPLOAD_EXTENSIONS / MAX_UPLOAD_MB in services/api/admin_app.py.
+const MAX_UPLOAD_MB = 50;
+const UPLOAD_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt", ".md", ".html", ".htm", ".xlsx", ".csv", ".pptx", ".rtf", ".json"];
+
 class AdminSPA {
   private root: HTMLElement;
   private config: AdminConfig | null = null;
@@ -202,6 +206,8 @@ class AdminSPA {
   private csrfToken: string = "";
   private currentTab: TabName = "dashboard";
   private documents: DocumentItem[] = [];
+  private uploading = false;
+  private docPollTimer = 0;
   private stats: DashboardStats | null = null;
   private license: LicenseStatus | null = null;
   private auditLogs: AuditLogItem[] = [];
@@ -590,14 +596,21 @@ class AdminSPA {
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
           <h2 style="margin: 0; font-size: 22px;">Document Manager & Ingestion</h2>
           <div style="display: flex; gap: 10px;">
-            <input type="file" id="file-upload-input" multiple style="display: none;" />
+            <select id="upload-access-level" title="Access level for new files" style="padding: 8px; background: var(--c-field); border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink);">
+              <option value="0">Public</option>
+              <option value="1">Internal</option>
+              <option value="2">Confidential</option>
+              <option value="3">Strict</option>
+            </select>
+            <input type="file" id="file-upload-input" multiple accept="${UPLOAD_EXTENSIONS.join(",")}" style="display: none;" />
             <button id="upload-btn" style="padding: 8px 16px; background: var(--c-accent); color: var(--c-on-accent); border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">+ Upload Files</button>
           </div>
         </div>
 
         <div id="drop-zone" style="border: 2px dashed var(--c-line); border-radius: 8px; padding: 24px; text-align: center; color: var(--c-muted); margin-bottom: 24px; background: var(--c-surf);">
-          Drag and drop files or folders here (SHA256 verified client-side)
+          Drag and drop files here (${UPLOAD_EXTENSIONS.join(", ")}; up to ${MAX_UPLOAD_MB} MB each)
         </div>
+        <div id="upload-status" style="margin: -12px 0 20px 0; font-size: 14px;"></div>
 
         <table style="width: 100%; border-collapse: collapse; background: var(--c-surf); border-radius: 8px; overflow: hidden; border: 1px solid var(--c-line);">
           <thead>
@@ -615,8 +628,8 @@ class AdminSPA {
               .map(
                 (d) => `
               <tr style="border-top: 1px solid var(--c-line); font-size: 14px;">
-                <td style="padding: 12px 16px; font-weight: 500;">${d.file_name}</td>
-                <td style="padding: 12px 16px;"><span style="padding: 2px 8px; border-radius: 4px; font-size: 12px; background: ${this.getStatusColor(d.status)};">${d.status}</span></td>
+                <td style="padding: 12px 16px; font-weight: 500;">${escapeHtml(d.file_name)}</td>
+                <td style="padding: 12px 16px;"><span title="${escapeHtml(d.error_message || "")}" style="padding: 2px 8px; border-radius: 4px; font-size: 12px; background: ${this.getStatusColor(d.status)};">${d.status}</span></td>
                 <td style="padding: 12px 16px;">Level ${d.access_level}</td>
                 <td style="padding: 12px 16px;">${d.parent_chunk_count} / ${d.child_chunk_count}</td>
                 <td style="padding: 12px 16px; color: var(--c-muted); font-size: 13px;">${new Date(d.created_at).toLocaleString()}</td>
@@ -1121,24 +1134,25 @@ class AdminSPA {
     if (uploadBtn && fileInput) {
       uploadBtn.onclick = () => fileInput.click();
       fileInput.onchange = async () => {
-        if (!fileInput.files) return;
-        for (let i = 0; i < fileInput.files.length; i++) {
-          const file = fileInput.files[i];
-          const hash = await this.calculateSha256(file);
-          const text = await file.text();
-          await this.apiRequest("/api/v1/admin/documents/upload", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: jsonSafe({
-              file_name: file.name,
-              content: text,
-              content_hash: hash,
-              access_level: 0,
-            }),
-          });
-        }
-        await this.loadDocuments();
-        this.render();
+        const files = Array.from(fileInput.files || []);
+        fileInput.value = ""; // allow re-selecting the same file
+        await this.uploadFiles(files);
+      };
+    }
+
+    const dropZone = document.getElementById("drop-zone");
+    if (dropZone) {
+      dropZone.ondragover = (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = "var(--c-accent)";
+      };
+      dropZone.ondragleave = () => {
+        dropZone.style.borderColor = "var(--c-line)";
+      };
+      dropZone.ondrop = async (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = "var(--c-line)";
+        await this.uploadFiles(Array.from(e.dataTransfer?.files || []));
       };
     }
 
@@ -1178,6 +1192,100 @@ class AdminSPA {
         }
       });
     });
+  }
+
+  private setUploadStatus(html: string, color = "var(--c-muted)"): void {
+    const el = document.getElementById("upload-status");
+    if (el) {
+      el.style.color = color;
+      el.innerHTML = html;
+    }
+  }
+
+  private async uploadFiles(files: File[]): Promise<void> {
+    if (files.length === 0 || this.uploading) return;
+    const errors: string[] = [];
+    const valid: File[] = [];
+    for (const f of files) {
+      const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")).toLowerCase() : "";
+      if (f.size === 0) errors.push(`${f.name}: file is empty`);
+      else if (f.size > MAX_UPLOAD_MB * 1024 * 1024) errors.push(`${f.name}: larger than ${MAX_UPLOAD_MB} MB`);
+      else if (!UPLOAD_EXTENSIONS.includes(ext)) errors.push(`${f.name}: unsupported type ${ext || "(none)"}`);
+      else valid.push(f);
+    }
+
+    let uploaded = 0;
+    if (valid.length > 0) {
+      const levelSel = document.getElementById("upload-access-level") as HTMLSelectElement | null;
+      const fd = new FormData();
+      for (const f of valid) fd.append("files", f, f.name);
+      fd.append("access_level", levelSel?.value || "0");
+
+      const btn = document.getElementById("upload-btn") as HTMLButtonElement | null;
+      this.uploading = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Uploading…";
+      }
+      this.setUploadStatus(`⏳ Uploading ${valid.length} file(s)…`);
+      try {
+        // No manual Content-Type: the browser sets the multipart boundary.
+        const res = await this.apiRequest("/api/v1/admin/documents/upload", { method: "POST", body: fd });
+        let data: any = null;
+        try {
+          data = await res.json();
+        } catch {}
+        const results: any[] = data?.results || [];
+        for (const r of results) {
+          if (r.status === "ok") uploaded++;
+          else errors.push(`${r.file_name}: ${r.error}`);
+        }
+        if (!res.ok && results.length === 0) {
+          errors.push(`Upload failed (${res.status}): ${data?.error || res.statusText}`);
+        }
+      } catch (err) {
+        errors.push(`Network error: ${(err as Error).message}`);
+      } finally {
+        this.uploading = false;
+      }
+    }
+
+    if (uploaded > 0) {
+      await this.loadDocuments();
+      await this.render();
+    }
+    const parts: string[] = [];
+    if (uploaded > 0) parts.push(`✅ Uploaded ${uploaded} file(s), processing has started.`);
+    if (errors.length > 0) parts.push(`❌ ${errors.map(escapeHtml).join("<br>❌ ")}`);
+    this.setUploadStatus(parts.join("<br>"), errors.length > 0 ? "var(--c-danger)" : "var(--c-ok)");
+    if (uploaded > 0) this.startDocumentPolling();
+  }
+
+  private startDocumentPolling(): void {
+    if (this.docPollTimer) return;
+    this.docPollTimer = window.setInterval(async () => {
+      if (this.currentTab !== "files") {
+        window.clearInterval(this.docPollTimer);
+        this.docPollTimer = 0;
+        return;
+      }
+      await this.loadDocuments();
+      for (const d of this.documents) {
+        const row = document.querySelector(`.reindex-btn[data-id="${d.id}"]`)?.closest("tr");
+        const badge = row?.querySelector("td:nth-child(2) span") as HTMLElement | null;
+        if (badge) {
+          badge.textContent = d.status;
+          badge.style.background = this.getStatusColor(d.status);
+          badge.title = d.error_message || "";
+        }
+        const chunks = row?.querySelector("td:nth-child(4)");
+        if (chunks) chunks.textContent = `${d.parent_chunk_count} / ${d.child_chunk_count}`;
+      }
+      if (!this.documents.some((d) => d.status === "pending" || d.status === "processing")) {
+        window.clearInterval(this.docPollTimer);
+        this.docPollTimer = 0;
+      }
+    }, 3000);
   }
 
   private async loadStats(): Promise<void> {
