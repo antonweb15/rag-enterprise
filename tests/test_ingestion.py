@@ -189,6 +189,18 @@ def test_parser_dispatches_rich_formats_to_docling() -> None:
     assert len(converter.converted) == 1
 
 
+def test_parser_rejects_oversized_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag_core.ingestion.parser import PageTooLargeError
+
+    parser = DocumentParser(docling_converter=_FakeDoclingConverter())
+    monkeypatch.setattr(
+        "rag_core.ingestion.parser._pdf_page_dimensions",
+        lambda data: [(1920.0, 21420.0)],
+    )
+    with pytest.raises(PageTooLargeError):
+        parser.parse("catalog.pdf", b"%PDF-1.4 fake")
+
+
 # --------------------------------------------------------------------------------------------
 # Embedder: strict batching by N
 # --------------------------------------------------------------------------------------------

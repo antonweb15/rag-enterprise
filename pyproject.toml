@@ -37,6 +37,7 @@ dependencies = [
 # its unit tests work without them installed; install this extra to run a real ingest worker.
 ingestion = [
     "docling>=2.0",
+    "pypdf>=4.0",
     "FlagEmbedding>=1.2",
     # taskiq 0.13 dropped taskiq.compat.model_dump which taskiq-pg 0.2 still imports.
     "taskiq>=0.11,<0.13",

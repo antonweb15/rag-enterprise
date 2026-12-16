@@ -172,7 +172,7 @@ function renderProgress(d: DocumentItem): string {
     const detail = p.error?.detail || d.error_message || "";
     lines.push(`<div style="font-size:12px;color:var(--c-danger);margin-top:2px;">${escapeHtml(text)}</div>`);
     if (detail && detail !== text) {
-      lines.push(`<details style="font-size:11px;color:var(--c-muted);"><summary style="cursor:pointer;">Details</summary><code style="white-space:pre-wrap;">${escapeHtml(detail)}</code></details>`);
+      lines.push(`<details open style="font-size:11px;color:var(--c-muted);margin-top:4px;"><summary style="cursor:pointer;color:var(--c-ink-2);">Details (technical error)</summary><code style="white-space:pre-wrap;word-break:break-all;">${escapeHtml(detail)}</code></details>`);
     }
   }
   return lines.join("");

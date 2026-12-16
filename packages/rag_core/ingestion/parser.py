@@ -12,6 +12,7 @@ format is encountered.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from io import BytesIO
 from typing import Any
 
 # Formats handled natively (decoded as UTF-8 text, no Docling needed).
@@ -21,6 +22,36 @@ PLAIN_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".markdown"})
 DOCLING_EXTENSIONS = frozenset({".pdf", ".docx", ".xlsx", ".pptx", ".html", ".htm", ".epub"})
 
 SUPPORTED_EXTENSIONS = PLAIN_TEXT_EXTENSIONS | DOCLING_EXTENSIONS
+
+# A single PDF page larger than this is very likely to OOM the Docling rasterizer: Docling renders
+# each page to an image for layout analysis, and PIL's decompression-bomb guard (~89.5M pixels)
+# rejects oversized rasters. e.g. a 1920x21420pt "catalog" page is ~164M pixels at 2x scale.
+MAX_PDF_PAGE_POINTS = 20_000.0  # longest side, in PDF points (1/72 inch)
+MAX_PDF_PAGE_PIXELS = 60_000_000  # width*height at 72dpi (a proxy for the raster memory)
+
+
+class PageTooLargeError(ValueError):
+    """Raised when a PDF page is too large for the rasterization-based Docling parser."""
+
+
+def _pdf_page_dimensions(data: bytes) -> list[tuple[float, float]]:
+    """Returns ``(width, height)`` in PDF points for each page (``[]`` if the PDF can't be read)."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:  # pragma: no cover - exercised only without the ingestion extra
+        return []
+    try:
+        reader = PdfReader(BytesIO(data))
+    except Exception:
+        return []
+    dims: list[tuple[float, float]] = []
+    for page in reader.pages:
+        try:
+            box = page.mediabox
+            dims.append((float(box.width), float(box.height)))
+        except Exception:
+            dims.append((0.0, 0.0))
+    return dims
 
 
 @dataclass
@@ -65,12 +96,32 @@ class DocumentParser:
         )
 
     def _parse_with_docling(self, filename: str, data: bytes, ext: str) -> ParsedDocument:
+        if ext == ".pdf":
+            self._check_pdf_size(data)
         converter = self._resolve_converter()
         text = self._convert(converter, filename, data)
         return ParsedDocument(
             text=text,
             metadata={"filename": filename, "extension": ext, "parser": "docling"},
         )
+
+    @staticmethod
+    def _check_pdf_size(data: bytes) -> None:
+        """Rejects PDF pages that are too large to rasterize, before Docling spends minutes or OOMs.
+
+        Docling renders each PDF page to an image for layout analysis; a page such as a
+        1920x21420pt "catalog" produces a raster far over PIL's decompression-bomb limit and fails
+        in the worker. Fail fast here with a clear, actionable message instead.
+        """
+        for width, height in _pdf_page_dimensions(data):
+            if max(width, height) > MAX_PDF_PAGE_POINTS or (
+                width and height and width * height > MAX_PDF_PAGE_PIXELS
+            ):
+                raise PageTooLargeError(
+                    f"PDF page is too large to index ({width:.0f}x{height:.0f} pt, "
+                    f"{width / 72:.0f}x{height / 72:.0f} in). Split the document into smaller "
+                    "pages or export it at a lower resolution before uploading."
+                )
 
     def _resolve_converter(self) -> object:
         if self._converter is not None:

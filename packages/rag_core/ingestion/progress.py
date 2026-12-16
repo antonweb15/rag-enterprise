@@ -68,6 +68,12 @@ _RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
         "No text found in the file (it may be a scan). Upload a version with a text layer.",
     ),
     (
+        ("page too large", "page is too large", "decompression bomb"),
+        "page_too_large",
+        "This PDF page is too large to index (the parser renders pages as images). "
+        "Split the document into smaller pages or export it at a lower resolution.",
+    ),
+    (
         ("conversion", "convert", "unsupported", "too large", "exceeds"),
         "parse_failed",
         "The parser could not read this file. It may be too large or in an unsupported "
