@@ -26,9 +26,9 @@ def test_live_magic_link_email_via_brevo() -> None:
         pytest.skip("Live email env is not configured (SMTP_HOST / SMTP_FROM / EMAIL_SMOKE_TO)")
 
     to = os.environ["EMAIL_SMOKE_TO"]
-    subject = "GitHub Actions Email Test"
+    subject = "Email Test"
     text_body = (
-        "GitHub Actions Email Test\n\n"
+        "Email Test\n\n"
         "Success! This is an automated message from your CI pipeline confirming "
         "that email delivery through the production SMTP relay is working.\n\n"
         "No action is required."
@@ -43,7 +43,7 @@ def test_live_magic_link_email_via_brevo() -> None:
         'padding:32px 28px;text-align:center;">'
         '<div style="font-size:40px;line-height:1;margin-bottom:10px;">&#9989;</div>'
         '<h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:700;">'
-        "GitHub Actions Email Test</h1></td></tr>"
+        "Email Test</h1></td></tr>"
         '<tr><td style="padding:32px 28px;color:#2b2f45;">'
         '<p style="margin:0 0 16px;font-size:18px;font-weight:600;color:#1a7f37;">'
         "Success &#127881;</p>"
