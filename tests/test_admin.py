@@ -417,7 +417,13 @@ async def test_session_cookie_domain_omitted_by_default(
     sqlite_db: tuple[sessionmaker[Session], LocalObjectStorage],
 ) -> None:
     sm, storage = sqlite_db
-    settings = Settings(jwt_secret="a" * 32, totp_required_for_admin=True)
+    settings = Settings(
+        jwt_secret="a" * 32,
+        totp_required_for_admin=True,
+        # Explicitly off so the test is hermetic and does not inherit SESSION_COOKIE_DOMAIN
+        # from a developer's local .env (which would make this assertion fail).
+        session_cookie_domain=None,
+    )
     admin_service = AdminService(session_factory=sm, object_storage=storage, settings=settings)
     app = AdminAPIApp(settings=settings, admin_service=admin_service, session_factory=sm)
 

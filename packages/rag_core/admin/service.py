@@ -587,6 +587,40 @@ class AdminService:
                 .all()
             )
 
+            # Aggregate parent/child chunk counts for the page in two grouped queries instead of
+            # two COUNT queries per document (N+1) - the file list is polled every 3s while
+            # ingestion is running, so the old loop multiplied into hundreds of round-trips.
+            doc_ids = [d.id for d in docs]
+            parent_counts: dict[UUID, int] = {}
+            child_counts: dict[UUID, int] = {}
+            if doc_ids:
+                parent_counts = {
+                    row[0]: row[1]
+                    for row in session.execute(
+                        select(
+                            models.ParentChunk.document_id,
+                            func.count(models.ParentChunk.id),
+                        )
+                        .where(models.ParentChunk.document_id.in_(doc_ids))
+                        .group_by(models.ParentChunk.document_id)
+                    ).all()
+                }
+                child_counts = {
+                    row[0]: row[1]
+                    for row in session.execute(
+                        select(
+                            models.ParentChunk.document_id,
+                            func.count(models.ChildChunk.id),
+                        )
+                        .join(
+                            models.ChildChunk,
+                            models.ChildChunk.parent_id == models.ParentChunk.id,
+                        )
+                        .where(models.ParentChunk.document_id.in_(doc_ids))
+                        .group_by(models.ParentChunk.document_id)
+                    ).all()
+                }
+
             items: list[DocumentListItem] = []
             for d in docs:
                 file_name = (
@@ -598,27 +632,6 @@ class AdminService:
                 size_bytes = int(raw_size) if isinstance(raw_size, (int, float)) else 0
                 mime_type = str(d.doc_metadata.get("mime_type", "application/octet-stream"))
 
-                parent_count = (
-                    session.scalar(
-                        select(func.count(models.ParentChunk.id)).where(
-                            models.ParentChunk.document_id == d.id
-                        )
-                    )
-                    or 0
-                )
-                child_count = (
-                    session.scalar(
-                        select(func.count(models.ChildChunk.id)).where(
-                            models.ChildChunk.parent_id.in_(
-                                select(models.ParentChunk.id).where(
-                                    models.ParentChunk.document_id == d.id
-                                )
-                            )
-                        )
-                    )
-                    or 0
-                )
-
                 items.append(
                     DocumentListItem(
                         id=d.id,
@@ -629,8 +642,8 @@ class AdminService:
                         mime_type=mime_type,
                         status=DocumentStatus(d.status),
                         access_level=AccessLevel(d.access_level),
-                        parent_chunk_count=parent_count,
-                        child_chunk_count=child_count,
+                        parent_chunk_count=parent_counts.get(d.id, 0),
+                        child_chunk_count=child_counts.get(d.id, 0),
                         size_bytes=size_bytes,
                         error_message=d.error_message,
                         progress=with_stall(

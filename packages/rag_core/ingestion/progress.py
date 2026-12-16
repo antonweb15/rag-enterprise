@@ -68,6 +68,12 @@ _RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
         "No text found in the file (it may be a scan). Upload a version with a text layer.",
     ),
     (
+        ("conversion", "convert", "unsupported", "too large", "exceeds"),
+        "parse_failed",
+        "The parser could not read this file. It may be too large or in an unsupported "
+        "layout. Try a smaller file or re-export it to PDF/text first.",
+    ),
+    (
         ("memory", "oom", "killed"),
         "out_of_memory",
         "Not enough memory to process the file. Try splitting it into parts.",

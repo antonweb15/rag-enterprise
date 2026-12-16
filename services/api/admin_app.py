@@ -29,8 +29,6 @@ import re
 import secrets
 import time
 from collections.abc import Callable
-from email import policy as email_policy
-from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -112,26 +110,76 @@ def _upload_err(file_name: str, http_status: int, code: str, message: str) -> di
     }
 
 
+def _extract_boundary(content_type: str) -> str | None:
+    """Extracts the ``boundary`` parameter from a multipart Content-Type header."""
+    for param in content_type.split(";")[1:]:
+        param = param.strip()
+        if param.lower().startswith("boundary="):
+            value = param[len("boundary=") :].strip()
+            if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                value = value[1:-1]
+            return value
+    return None
+
+
+def _parse_multipart(raw: bytes, boundary: str) -> tuple[list[tuple[str, bytes, str]], str | None]:
+    """Parses a multipart/form-data body by slicing the raw bytes (single pass).
+
+    The previous ``email.BytesParser`` path materialised a whole message tree and base64-decoded
+    every part, which for a 90 MB PDF meant several extra in-memory copies of the payload. This
+    splitter keeps peak memory close to one copy; the browser guarantees the boundary string does
+    not occur inside a part.
+    """
+    delimiter = b"--" + boundary.encode("latin-1")
+    files: list[tuple[str, bytes, str]] = []
+    access: str | None = None
+    for chunk in raw.split(delimiter):
+        # First chunk is the (usually empty) preamble; last chunk is the closing "--".
+        if not chunk or chunk.startswith(b"--"):
+            continue
+        # Remove exactly one framing CRLF on each side (the delimiter's own CRLFs), never the
+        # file's trailing bytes.
+        if chunk.startswith(b"\r\n"):
+            chunk = chunk[2:]
+        if chunk.endswith(b"\r\n"):
+            chunk = chunk[:-2]
+        headers_blob, sep, body = chunk.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+
+        name: str | None = None
+        filename: str | None = None
+        part_type = "application/octet-stream"
+        for line in headers_blob.split(b"\r\n"):
+            if b":" not in line:
+                continue
+            key, value = line.split(b":", 1)
+            key = key.strip().lower()
+            value = value.strip()
+            if key == b"content-disposition":
+                for token in value.decode("latin-1").split(";"):
+                    token = token.strip()
+                    if token.lower().startswith("name="):
+                        name = token[5:].strip().strip('"')
+                    elif token.lower().startswith("filename="):
+                        filename = token[9:].strip().strip('"')
+            elif key == b"content-type":
+                part_type = value.decode("latin-1")
+
+        if filename is not None:
+            files.append((filename, body, part_type))
+        elif name == "access_level":
+            access = body.decode("utf-8").strip()
+    return files, access
+
+
 def _parse_upload(raw: bytes, content_type: str) -> tuple[list[tuple[str, bytes, str]], str | None]:
     """Returns ``([(file_name, content, mime)], access_level)`` from multipart or JSON bodies."""
     if content_type.lower().startswith("multipart/form-data"):
-        msg = BytesParser(policy=email_policy.HTTP).parsebytes(
-            b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + raw
-        )
-        if not msg.is_multipart():
-            raise ValueError("Malformed multipart body")
-        files: list[tuple[str, bytes, str]] = []
-        access: str | None = None
-        for part in msg.iter_parts():
-            name = part.get_param("name", header="content-disposition")
-            filename = part.get_filename()
-            payload = part.get_payload(decode=True)
-            data = payload if isinstance(payload, bytes) else b""
-            if filename is not None:
-                files.append((filename, data, part.get_content_type()))
-            elif name == "access_level":
-                access = data.decode("utf-8").strip()
-        return files, access
+        boundary = _extract_boundary(content_type)
+        if not boundary:
+            raise ValueError("Malformed multipart body: missing boundary")
+        return _parse_multipart(raw, boundary)
     body = json.loads(raw.decode("utf-8")) if raw else {}
     if not isinstance(body, dict):
         raise ValueError("JSON body must be an object")

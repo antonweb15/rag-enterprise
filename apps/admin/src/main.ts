@@ -179,16 +179,19 @@ function renderProgress(d: DocumentItem): string {
 }
 
 interface ChunkView {
-  chunk_id: string;
+  // Matches packages/rag_core/contracts/models.py::ChunkView (the admin API contract).
+  id: string;
+  chunk_type: "parent" | "child";
   parent_id?: string | null;
-  level: "parent" | "child";
   content: string;
   token_count: number;
   chunk_index: number;
-  metadata: Record<string, unknown>;
-  dense_norm?: number | null;
-  has_sparse_vector: boolean;
-  dense_embedding?: number[] | null;
+  access_level: number;
+  embedding?: number[] | null;
+  sparse_vector?: Record<number, number> | null;
+  embedding_model_id?: string | null;
+  embedding_version?: number | null;
+  children: ChunkView[];
 }
 
 interface LicenseStatus {
@@ -411,9 +414,16 @@ class AdminSPA {
         try {
           const updated = JSON.parse(e.data);
           const idx = this.documents.findIndex((d) => d.id === updated.document_id);
-          if (idx >= 0) {
+          if (idx >= 0 && this.documents[idx].status !== updated.status) {
             this.documents[idx].status = updated.status;
-            this.render();
+            // Update the visible row in place instead of re-rendering the whole app (and
+            // re-fetching the document list) on every ingest event. The 3s poll refreshes
+            // the full progress while a document is pending/processing.
+            const row = document
+              .querySelector(`.reindex-btn[data-id="${updated.document_id}"]`)
+              ?.closest("tr");
+            const cell = row?.querySelector("td.doc-progress") as HTMLElement | null;
+            if (cell) cell.innerHTML = renderProgress(this.documents[idx]);
           }
         } catch {}
       });
@@ -664,8 +674,7 @@ class AdminSPA {
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         const tab = (e.currentTarget as HTMLElement).getAttribute("data-tab") as TabName;
-        this.currentTab = tab;
-        this.render();
+        this.switchTab(tab);
       });
     });
 
@@ -694,6 +703,21 @@ class AdminSPA {
         ${icon(tab)}<span>${title}</span>
       </div>
     `;
+  }
+
+  // Switches tabs by re-rendering ONLY the content area (and toggling the active nav highlight),
+  // instead of rebuilding the whole sidebar + shell on every click - the previous full
+  // `this.render()` made menu navigation feel sluggish and lost scroll position.
+  private switchTab(tab: TabName): void {
+    if (tab === this.currentTab) {
+      void this.renderCurrentTab();
+      return;
+    }
+    this.currentTab = tab;
+    document.querySelectorAll(".nav-item").forEach((el) => {
+      el.classList.toggle("is-active", el.getAttribute("data-tab") === tab);
+    });
+    void this.renderCurrentTab();
   }
 
   private async renderCurrentTab(): Promise<void> {
@@ -852,24 +876,28 @@ class AdminSPA {
           return;
         }
         {
-          const chunks: ChunkView[] = await res.json();
-          if (!chunks.length) {
+          const parents: ChunkView[] = await res.json();
+          if (!parents.length) {
             tree.innerHTML = `<div style="background: var(--c-surf); padding: 16px 20px; border-radius: 8px; border: 1px solid var(--c-line); color: var(--c-muted); font-size: 14px;">This document has no chunks yet — it is still being indexed or indexing failed. Check its status in File Manager and use Reindex/Retry.</div>`;
             return;
           }
+          const renderChunk = (c: ChunkView): string => {
+            const norm = c.embedding?.length
+              ? Math.sqrt(c.embedding.reduce((a, v) => a + v * v, 0))
+              : NaN;
+            const normText = isFinite(norm) ? ` | Norm: ${norm.toFixed(3)}` : "";
+            return `
+              <div style="border-left: 3px solid ${c.chunk_type === "parent" ? "var(--c-accent-ink)" : "var(--c-aura-ink)"}; padding-left: 12px; margin-bottom: 12px;">
+                <div style="font-size: 12px; color: var(--c-muted);">${c.chunk_type.toUpperCase()} CHUNK #${c.chunk_index} | ${c.token_count} tokens${normText}</div>
+                <div style="margin-top: 4px; font-size: 14px; color: var(--c-ink-2); white-space: pre-wrap;">${escapeHtml(c.content)}</div>
+              </div>
+            `;
+          };
+          const total = parents.reduce((n, p) => n + 1 + (p.children?.length || 0), 0);
           tree.innerHTML = `
             <div style="background: var(--c-surf); padding: 20px; border-radius: 8px; border: 1px solid var(--c-line);">
-              <h3 style="margin-top: 0; font-size: 16px;">Found ${chunks.length} chunks</h3>
-              ${chunks
-                .map(
-                  (c) => `
-                <div style="border-left: 3px solid ${c.level === "parent" ? "var(--c-accent-ink)" : "var(--c-aura-ink)"}; padding-left: 12px; margin-bottom: 12px;">
-                  <div style="font-size: 12px; color: var(--c-muted);">${c.level.toUpperCase()} CHUNK #${c.chunk_index} | ${c.token_count} tokens ${c.dense_norm ? `| Norm: ${c.dense_norm.toFixed(3)}` : ""}</div>
-                  <div style="margin-top: 4px; font-size: 14px; color: var(--c-ink-2); white-space: pre-wrap;">${escapeHtml(c.content)}</div>
-                </div>
-              `
-                )
-                .join("")}
+              <h3 style="margin-top: 0; font-size: 16px;">Found ${total} chunks</h3>
+              ${parents.map((p) => renderChunk(p) + (p.children || []).map(renderChunk).join("")).join("")}
             </div>
           `;
         }
@@ -1350,8 +1378,7 @@ class AdminSPA {
         const id = (e.currentTarget as HTMLElement).getAttribute("data-id");
         if (confirm("Delete document and all chunks?")) {
           await this.apiRequest(`/api/v1/admin/documents/${id}`, { method: "DELETE" });
-          await this.loadDocuments();
-          this.render();
+          await this.renderCurrentTab();
         }
       });
     });
@@ -1360,8 +1387,7 @@ class AdminSPA {
       btn.addEventListener("click", async (e) => {
         const id = (e.currentTarget as HTMLElement).getAttribute("data-id");
         await this.apiRequest(`/api/v1/admin/documents/${id}/reindex`, { method: "POST" });
-        await this.loadDocuments();
-        this.render();
+        await this.renderCurrentTab();
       });
     });
 
@@ -1371,13 +1397,15 @@ class AdminSPA {
         const currentLevel = (e.currentTarget as HTMLElement).getAttribute("data-level");
         const newLevel = prompt("Enter new Access Level (0: Public, 1: Internal, 2: Confidential, 3: Strict):", currentLevel || "0");
         if (newLevel !== null) {
-          await this.apiRequest(`/api/v1/admin/documents/${id}/access-level`, {
-            method: "PATCH",
+          const res = await this.apiRequest(`/api/v1/admin/documents/${id}/reclassify`, {
+            method: "POST",
             headers: { "Content-Type": "application/json" },
             body: jsonSafe({ access_level: parseInt(newLevel, 10) }),
           });
-          await this.loadDocuments();
-          this.render();
+          if (!res.ok) {
+            alert(`Reclassify failed (HTTP ${res.status}): ${await describeError(res)}`);
+          }
+          await this.renderCurrentTab();
         }
       });
     });
@@ -1473,8 +1501,7 @@ class AdminSPA {
     }
 
     if (uploaded > 0) {
-      await this.loadDocuments();
-      await this.render();
+      await this.renderCurrentTab();
     }
     const parts: string[] = [];
     if (uploaded > 0) parts.push(`✅ Uploaded ${uploaded} file(s), processing has started.`);

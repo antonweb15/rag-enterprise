@@ -88,6 +88,10 @@ services:
     command: taskiq worker services.ingestion_worker.app:broker
     volumes:
       - hfcache:/app/.cache/huggingface
+    # Bound the ML worker's memory so a runaway parse (e.g. a very large PDF) cannot OOM the
+    # whole host (Caddy/widget/admin share it). bge-m3 (~2 GB) + Docling need headroom; tune to
+    # the VPS via INGEST_WORKER_MEM_LIMIT (raise it for very large PDFs, or split them into parts).
+    mem_limit: ${INGEST_WORKER_MEM_LIMIT:-4g}
     # The Taskiq worker exposes no HTTP port; the image HEALTHCHECK (widget :8002) does not apply,
     # so disable it to avoid a spurious "unhealthy" status.
     healthcheck:
