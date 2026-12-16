@@ -213,6 +213,7 @@ files = ["tests", "packages", "services", "scripts"]
 [[tool.mypy.overrides]]
 module = [
     "docling.*",
+    "pypdf.*",
     "FlagEmbedding.*",
     "boto3.*",
     "taskiq_pg.*",
