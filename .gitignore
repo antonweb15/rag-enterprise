@@ -130,3 +130,6 @@ langfuse_cache/
 
 # local test file
 Price Recool.pdf
+
+# Personal ops memo (manual steps on the VPS), not for the repo
+/MY-TODO.md
