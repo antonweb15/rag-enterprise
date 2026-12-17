@@ -272,15 +272,37 @@ def test_db_health_check_script_exists_and_is_wired() -> None:
         assert marker in text, marker
 
 
-def test_deploy_prepares_target_dir_before_the_scp_step() -> None:
-    # drone-scp untars straight into /opt/rag: a root-owned subdir (or a missing one) kills the
+def test_deploy_prepares_target_dir_before_the_sync_step() -> None:
+    # The sync untars straight into /opt/rag: a root-owned subdir (or a missing one) kills the
     # step ~10 s in and the deploy never runs. The preparation must come BEFORE the sync.
     text = _deploy_workflow()
     prepare = text.find("Prepare /opt/rag for the file sync")
     sync = text.find("Sync disk-mounted infra files to the VPS")
-    assert prepare != -1, "no step preparing /opt/rag before the scp sync"
-    assert prepare < sync, "the /opt/rag preparation must run before the scp sync"
+    assert prepare != -1, "no step preparing /opt/rag before the file sync"
+    assert prepare < sync, "the /opt/rag preparation must run before the file sync"
     assert "mkdir -p /opt/rag/scripts" in text
+    # ... and it must fail loudly on a full disk, instead of letting tar die with a cryptic error.
+    assert "only ${free}G free on /opt/rag" in text
+
+
+def test_deploy_syncs_with_native_tar_over_ssh() -> None:
+    # A third-party scp action swallowed the real error ("exit code 1" and nothing else) and cost
+    # three blind debugging rounds. Keep the sync native so tar prints what actually went wrong.
+    text = _deploy_workflow()
+    assert "scp-action" not in text, "the file sync must not go back to the opaque scp action"
+    assert "tar czf -" in text and "tar xzvf -" in text
+    assert "ssh-keyscan" in text, "host keys must be pinned instead of trusting on first use"
+
+
+def test_every_synced_path_exists_in_the_repo() -> None:
+    # tar aborts the whole archive on a missing path, so a renamed/removed file would break the
+    # deploy at the sync step. Catch the rename here, in CI, not on the VPS.
+    block = _deploy_workflow().split("Sync disk-mounted infra files to the VPS", 1)[1]
+    block = block.split("| ssh", 1)[0]
+    paths = re.findall(r"^\s{12}([\w./-]+)\s*\\$", block, re.MULTILINE)
+    assert len(paths) >= 8, f"could not parse the synced paths: {paths}"
+    for path in paths:
+        assert (PROJECT_ROOT / path).exists(), f"deploy syncs '{path}' but it is not in the repo"
 
 
 def test_workflow_actions_are_not_on_the_retired_node20_runtime() -> None:

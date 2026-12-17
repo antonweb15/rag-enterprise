@@ -121,13 +121,14 @@ jobs:
           echo "::error::VPS port 22 unreachable after 10 attempts - check the server/firewall/fail2ban"
           exit 1
 
-      # drone-scp untars straight into /opt/rag, so it needs the target tree to exist AND to be
+      # The sync untars straight into /opt/rag, so it needs the target tree to exist AND to be
       # writable by VPS_USER. A directory left behind by `sudo`/root (typically scripts/, created
       # the first time someone edited it on the server) makes the untar die with "Permission
       # denied" ~10 s in, before the deploy step ever runs - the failure mode of run 50030414056.
       # Fixing it here keeps the sync idempotent instead of needing a manual chown after every
       # out-of-band edit. `sudo` is used only when available and passwordless; otherwise this is a
-      # no-op and scp fails with the same clear error as before.
+      # no-op and the sync fails with the same clear error as before. Disk/ownership are checked
+      # HERE, with a readable message, instead of surfacing as an opaque tar failure later.
       - name: Prepare /opt/rag for the file sync (dirs + ownership)
         uses: appleboy/ssh-action@v1
         with:
@@ -145,24 +146,42 @@ jobs:
                 || { echo "::error::/opt/rag is not writable by $(id -un) and passwordless sudo is unavailable - run: sudo chown -R $(id -un) /opt/rag"; exit 1; }
             fi
             df -Pk /opt/rag | tail -1
+            free=$(df -Pk /opt/rag | awk 'NR==2{print int($4/1048576)}')
+            [ "$free" -ge 3 ] || { echo "::error::only ${free}G free on /opt/rag (deploy.sh needs MIN_FREE_GB=5) - run: docker image prune -af"; exit 1; }
+            foreign=$(find /opt/rag -maxdepth 2 ! -user "$(id -un)" -printf '%u %p\n' 2>/dev/null | head -5 || true)
+            [ -z "$foreign" ] || echo "::warning::paths under /opt/rag not owned by $(id -un): $foreign"
 
+      # Native `tar | ssh` instead of a third-party scp action on purpose: drone-scp hides the real
+      # error (it tars over stdin and prints only its own "exit code 1"), which made this step fail
+      # three deploys in a row with nothing actionable in the log. `tar xzv` on the far side prints
+      # every extracted path and dies with a readable "Permission denied" / "No space left".
+      # `ssh-keyscan` also replaces the action's disabled host-key checking, and one less
+      # third-party action is one less supply-chain dependency.
+      # Paths are preserved relative to the repo root, so they land as /opt/rag/<path>.
+      # db_backup.sh / db_health_check.sh run from cron on the VPS - ship them too, otherwise the
+      # scheduled backup and the DB monitoring keep running a stale copy forever.
       - name: Sync disk-mounted infra files to the VPS (Caddyfile, landing, compose)
-        uses: appleboy/scp-action@v1.0.0
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          timeout: 60s
-          command_timeout: 10m
-          # Paths are preserved relative to the repo root, so they land as /opt/rag/<path>.
-          # NOTE: drone-scp expects a COMMA-SEPARATED list here. A YAML `|` block (newline-separated)
-          # makes it tar a single bogus path -> "tar: empty archive" / the step fails in ~45s and the
-          # SSH deploy below never runs. Keep these comma-separated on one line.
-          # db_backup.sh / db_health_check.sh run from cron on the VPS - ship them too, otherwise
-          # the scheduled backup and the DB monitoring keep running a stale copy forever.
-          source: "docker-compose.prod.yml,Caddyfile,apps/landing,scripts/deploy.sh,scripts/rollback.sh,scripts/_deploy_lib.sh,scripts/db_backup.sh,scripts/db_health_check.sh"
-          target: /opt/rag
-          overwrite: true
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          tar czf - \
+            docker-compose.prod.yml \
+            Caddyfile \
+            apps/landing \
+            scripts/deploy.sh \
+            scripts/rollback.sh \
+            scripts/_deploy_lib.sh \
+            scripts/db_backup.sh \
+            scripts/db_health_check.sh \
+          | ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=30 "$VPS_USER@$VPS_HOST" \
+              'set -eu; cd /opt/rag && tar xzvf - && ls -la /opt/rag/scripts'
 
       # Pull the freshly built, immutable image on the VPS and recreate the containers. The VPS
       # never builds: the heavy ML stack is already inside the image. `.env` and the hfcache/backups
