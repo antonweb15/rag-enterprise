@@ -210,7 +210,7 @@ jobs:
   # Email the deploy outcome through the SAME Brevo SMTP relay the product uses
   # (rag_core.notifications.email / scripts/send_test_email.py): host:587 + STARTTLS, sender
   # `Confessa <noreply@confessa.by>`. Only the subject differs from the SMTP test message, so mail
-  # filters can key on "[Confessa] Deploy ...". Separate job with `needs:` + `always()` - otherwise
+  # filters can key on "Deploy ...". Separate job with `needs:` + `always()` - otherwise
   # a FAILED deploy would never notify anyone. Credentials live ONLY in GitHub Secrets
   # (SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_FROM / DEPLOY_NOTIFY_TO); the server .env is not
   # touched. The send is `continue-on-error` - a flaky relay must not paint a green deploy red.
@@ -250,7 +250,7 @@ jobs:
           to: ${{ secrets.DEPLOY_NOTIFY_TO }}
           # `cancelled` must NOT read as FAILED: with concurrency.cancel-in-progress two pushes in a
           # row routinely cancel the first run, and a stream of false "FAILED" devalues the alert.
-          subject: "[Confessa] Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || (needs.build-and-deploy.result == 'cancelled' && 'CANCELLED' || 'FAILED') }} - ${{ github.event.workflow_run.head_sha }}"
+          subject: "Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || (needs.build-and-deploy.result == 'cancelled' && 'CANCELLED' || 'FAILED') }} - ${{ github.event.workflow_run.head_sha }}"
           body: |
             Status : ${{ needs.build-and-deploy.result }}
             Commit : ${{ github.event.workflow_run.head_sha }}
