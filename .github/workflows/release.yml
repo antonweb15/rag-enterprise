@@ -30,7 +30,7 @@ jobs:
       packages: write        # push to GHCR
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Sanity-check the protected-module inventory before the build (fails if a protected
       # package/module is missing/renamed - keeps the Dockerfile and compile script in sync).
@@ -41,10 +41,10 @@ jobs:
       # so we must build it here (mirrors ci.yml) - otherwise the Docker build aborts on a missing
       # build context path (🔴2 of the Stage-M review).
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "20"
 
@@ -54,7 +54,7 @@ jobs:
           pnpm -r build
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -92,10 +92,10 @@ jobs:
           fi
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -103,7 +103,7 @@ jobs:
 
       - name: Compute image tags/metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -115,7 +115,7 @@ jobs:
       # artifact - the base image is digest-pinned in the Dockerfile so the loaded tags are the ones
       # published (fixes the "scan a different image than you push" gap, 🟠3).
       - name: Build image (load, not pushed yet)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -173,7 +173,7 @@ jobs:
           output-file: sbom.cyclonedx.json
 
       - name: Upload SBOM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom
           path: sbom.cyclonedx.json
@@ -187,7 +187,7 @@ jobs:
           done
 
       - name: Publish GitHub Release with the SBOM attached
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: sbom.cyclonedx.json
           generate_release_notes: true

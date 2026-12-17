@@ -272,6 +272,36 @@ def test_db_health_check_script_exists_and_is_wired() -> None:
         assert marker in text, marker
 
 
+def test_deploy_prepares_target_dir_before_the_scp_step() -> None:
+    # drone-scp untars straight into /opt/rag: a root-owned subdir (or a missing one) kills the
+    # step ~10 s in and the deploy never runs. The preparation must come BEFORE the sync.
+    text = _deploy_workflow()
+    prepare = text.find("Prepare /opt/rag for the file sync")
+    sync = text.find("Sync disk-mounted infra files to the VPS")
+    assert prepare != -1, "no step preparing /opt/rag before the scp sync"
+    assert prepare < sync, "the /opt/rag preparation must run before the scp sync"
+    assert "mkdir -p /opt/rag/scripts" in text
+
+
+def test_workflow_actions_are_not_on_the_retired_node20_runtime() -> None:
+    # GitHub forces Node 20 actions onto Node 24 and will eventually break them; keep the pinned
+    # majors ahead of that deprecation instead of waiting for a red deploy.
+    minimum = {
+        "actions/checkout": 7,
+        "actions/setup-node": 7,
+        "actions/setup-python": 7,
+        "actions/upload-artifact": 7,
+        "docker/build-push-action": 7,
+        "docker/login-action": 4,
+        "docker/setup-buildx-action": 4,
+    }
+    for workflow in (PROJECT_ROOT / ".github" / "workflows").glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        for action, major in minimum.items():
+            for found in re.findall(rf"{re.escape(action)}@v(\d+)", text):
+                assert int(found) >= major, f"{workflow.name}: {action}@v{found} < v{major}"
+
+
 def test_deploy_workflow_ships_cron_scripts_to_the_vps() -> None:
     # Backup and DB-health run from cron ON the VPS: if the deploy does not sync them, prod keeps
     # executing a stale copy forever and the fix never arrives where it matters.

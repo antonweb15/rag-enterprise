@@ -99,3 +99,15 @@ Managed Supabase watched disk/memory/backups for us; now two cron jobs on the VP
 (20 GB), newest daily dump older than `BACKUP_AGE_H_MAX` (30 h), or Postgres not answering.
 At most one email per `ALERT_COOLDOWN_H` (6 h) — stamp `.deploy/db_health.alerted`, cleared on
 recovery. Exit code 1 = at least one problem found.
+
+## 8. Deploy prerequisites on the VPS
+The `Sync disk-mounted infra files` step untars the repo files straight into `/opt/rag`, so the
+whole tree must belong to `VPS_USER`. If someone edits a file there under `sudo`, the next deploy
+fails in ~10 s ("permission denied") and never reaches `up -d` — prod simply keeps the old image.
+The workflow now repairs this automatically (`mkdir -p` + `sudo -n chown`); if passwordless sudo
+is unavailable, run once on the server:
+```bash
+sudo chown -R "$USER":"$USER" /opt/rag
+```
+Deploy notifications need `DEPLOY_NOTIFY_TO` (plus `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD`/
+`SMTP_FROM`) in the repository secrets; the `notify` job fails loudly when any of them is missing.
