@@ -8,6 +8,7 @@ Provides:
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID, uuid4
 
 from rag_core.contracts.enums import IntentType
@@ -31,6 +32,8 @@ from rag_core.generation.session_memory import BaseSessionManager, InMemorySessi
 from rag_core.llm.fallback import FallbackLLMRunner
 from rag_core.retrieval.pipeline import SearchPipeline, SearchResult
 from rag_core.tracing.sink import NoOpTraceSink, TraceManager
+
+logger = logging.getLogger(__name__)
 
 NO_INFO_FALLBACK_ANSWER = (
     "The provided corporate documents do not contain information to answer this question."
@@ -173,6 +176,17 @@ class GenerationPipeline:
 
         # 6. Confidence check
         if not search_res.is_confident or not search_res.parents:
+            max_score = max((c.rerank_score or 0.0 for c in search_res.candidates), default=0.0)
+            logger.warning(
+                "no-info fallback tenant=%s trace_id=%s is_confident=%s candidate_count=%d "
+                "max_rerank_score=%.4f parent_count=%d",
+                user.tenant_id,
+                trace_id,
+                search_res.is_confident,
+                len(search_res.candidates),
+                max_score,
+                len(search_res.parents),
+            )
             await self._persist_turn(
                 user,
                 conv_id,

@@ -20,6 +20,7 @@ providers and returns a wired pipeline. The LLM/generation layer (Stage F) consu
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from rag_core.contracts.interfaces import (
@@ -43,6 +44,8 @@ from rag_core.retrieval.repository import (
 )
 from rag_core.retrieval.reranker import DEFAULT_RERANK_MODEL, FlashRankReranker, RankFn
 from rag_core.retrieval.vector_store import DEFAULT_EF_SEARCH, PgVectorStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -143,9 +146,25 @@ class SearchPipeline:
             reranked = await self._reranker.rerank(query, candidates)
             gate_passed = self._gate.evaluate(reranked)
 
+        max_score = max((c.rerank_score or 0.0 for c in reranked), default=0.0)
+        logger.info(
+            "search tenant=%s trace_id=%s candidate_count=%d max_rerank_score=%.4f gate_passed=%s",
+            user.tenant_id,
+            trace_id,
+            len(reranked),
+            max_score,
+            gate_passed,
+        )
+
         if not gate_passed:
             return SearchResult(candidates=reranked, is_confident=False)
         parents = await self._hydrator.hydrate(user, reranked)
+        logger.info(
+            "search hydration tenant=%s trace_id=%s parent_count=%d",
+            user.tenant_id,
+            trace_id,
+            len(parents),
+        )
         return SearchResult(candidates=reranked, is_confident=True, parents=parents)
 
 
