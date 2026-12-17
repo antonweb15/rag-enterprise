@@ -158,7 +158,7 @@ class RestSSEChannel(BaseChannel):
                 },
             )
         except Exception as exc:
-            yield format_sse_event("error", {"error": str(exc)})
+            yield format_sse_event("error", {"error": str(exc) or exc.__class__.__name__})
 
     async def request_cancellation(self, user_id: str) -> None:
         """Sets cancellation flag for the streaming user."""

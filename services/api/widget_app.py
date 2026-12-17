@@ -49,9 +49,11 @@ from rag_core.contracts.models import (
 )
 from rag_core.contracts.settings import Settings
 from rag_core.db.session import build_session_factory
-from rag_core.generation.pipeline import GenerationPipeline
+from rag_core.generation.pipeline import GenerationPipeline, build_generation_pipeline
+from rag_core.ingestion.embedder import BgeM3Embedder
 from rag_core.notifications.email import EmailDeliveryError, send_email
 from rag_core.notifications.templates import render_email
+from rag_core.retrieval.pipeline import build_search_pipeline
 from rag_core.tenancy.resolver import SqlAlchemyTenantResolver, normalize_slug
 
 logger = logging.getLogger(__name__)
@@ -624,7 +626,9 @@ class WidgetAPIApp:
                 )
 
         except Exception as exc:
-            err_frame = format_sse_event("error", {"error": str(exc)})
+            logger.exception("chat stream failed")
+            err_msg = str(exc) or exc.__class__.__name__
+            err_frame = format_sse_event("error", {"error": err_msg})
             await send(
                 {
                     "type": "http.response.body",
@@ -933,6 +937,24 @@ class WidgetAPIApp:
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
 
+def _build_widget_generation_pipeline(settings: Settings) -> GenerationPipeline:
+    """Builds the RAG generation pipeline for the production widget composition root.
+
+    Retrieval runs under the user-retrieval role (``POSTGRES_APP_DSN``, NOBYPASSRLS) when
+    configured, falling back to the admin DSN only if the RLS-scoped DSN is unset (mirrors the
+    live-evaluation wiring in ``tests/eval_ragas``). The heavy BGE-M3 embedder and FlashRank
+    reranker load lazily on first use, so building the pipeline at import time opens no
+    connection and downloads no model.
+    """
+    retrieval_dsn = settings.postgres_app_dsn or settings.postgres_dsn
+    session_factory = build_session_factory(retrieval_dsn)
+    embedder = BgeM3Embedder(
+        model_name=settings.embedding_model, batch_size=settings.embedding_batch_size
+    )
+    search_pipeline = build_search_pipeline(session_factory, embedder, settings)
+    return build_generation_pipeline(search_pipeline, settings=settings)
+
+
 def _build_tenant_resolver(settings: Settings) -> SqlAlchemyTenantResolver:
     """Builds the DB-backed tenant resolver for the production composition root.
 
@@ -945,4 +967,9 @@ def _build_tenant_resolver(settings: Settings) -> SqlAlchemyTenantResolver:
     return SqlAlchemyTenantResolver(build_session_factory(settings.postgres_dsn))
 
 
-app = WidgetAPIApp(tenant_resolver=_build_tenant_resolver(Settings()))
+_settings = Settings()
+app = WidgetAPIApp(
+    settings=_settings,
+    generation_pipeline=_build_widget_generation_pipeline(_settings),
+    tenant_resolver=_build_tenant_resolver(_settings),
+)

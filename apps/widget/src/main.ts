@@ -328,21 +328,30 @@ class RagWidgetElement extends HTMLElement {
       }
 
       // 2. Handshake session token
-      const sessionRes = await fetch(`${this.apiUrl}/api/v1/widget/session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: this.slug, auth_mode: "anonymous" }),
-      });
-
-      if (sessionRes.ok) {
-        const sessionData = await sessionRes.json();
-        this.sessionToken = sessionData.session_token;
-      } else {
+      if (!(await this.refreshSessionToken())) {
         this.addMessage("bot", "Error initializing widget session. Please check allowed origins.");
       }
     } catch {
       this.addMessage("bot", "Cannot connect to RAG server.");
     }
+  }
+
+  private async refreshSessionToken(): Promise<boolean> {
+    try {
+      const sessionRes = await fetch(`${this.apiUrl}/api/v1/widget/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: this.slug, auth_mode: "anonymous" }),
+      });
+      if (sessionRes.ok) {
+        const sessionData = await sessionRes.json();
+        this.sessionToken = sessionData.session_token;
+        return true;
+      }
+    } catch {
+      // fall through to failure
+    }
+    return false;
   }
 
   private applyBranding(): void {
@@ -437,91 +446,126 @@ class RagWidgetElement extends HTMLElement {
     const botMsgEl = this.addMessage("bot", "Thinking...");
 
     try {
-      const response = await fetch(`${this.apiUrl}/api/v1/chat/stream`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.sessionToken}`,
-        },
-        body: JSON.stringify({ query: text }),
-      });
+      const status = await this.sendAndStream(botMsgEl, text);
 
-      if (!response.ok) {
-        botMsgEl.textContent = `Error: ${response.statusText}`;
-        return;
-      }
-
-      botMsgEl.textContent = "";
-      const reader = response.body?.getReader();
-      if (!reader) return;
-
-      const decoder = new TextDecoder();
-      let accumulatedText = "";
-      let parsedCitations: Citation[] = [];
-      let traceId = "";
-      let currentEvent = "message";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n");
-
-        for (const line of lines) {
-          if (line.startsWith("event: ")) {
-            currentEvent = line.slice(7).trim();
-          } else if (line.startsWith("data: ")) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (currentEvent === "token" && data.token) {
-                accumulatedText += data.token;
-                botMsgEl.textContent = accumulatedText;
-              } else if (currentEvent === "citations" && Array.isArray(data.citations)) {
-                parsedCitations = data.citations;
-              } else if (currentEvent === "done") {
-                traceId = data.trace_id || "";
-              } else if (currentEvent === "error" && data.error) {
-                botMsgEl.textContent = `Error: ${data.error}`;
-              }
-            } catch {
-              // Ignore non-json SSE lines
-            }
+      // Session token expired (TTL 3600s): re-handshake once and retry the same message.
+      if (status === 401) {
+        botMsgEl.textContent = "Session expired, reconnecting...";
+        if (await this.refreshSessionToken()) {
+          const retryStatus = await this.sendAndStream(botMsgEl, text);
+          if (retryStatus === 401) {
+            botMsgEl.textContent =
+              "Error 401: session could not be re-established. Please reload the page.";
           }
+        } else {
+          botMsgEl.textContent =
+            "Error 401: session expired and could not be re-established. Please reload the page.";
         }
       }
-
-      // Re-render finalized message with citations and feedback controls
-      botMsgEl.textContent = accumulatedText || botMsgEl.textContent;
-      if (traceId) {
-        botMsgEl.setAttribute("data-trace-id", traceId);
-      }
-      if (parsedCitations.length > 0 && this.config?.capabilities.supports_citations) {
-        const citEl = document.createElement("div");
-        citEl.className = "rag-citations";
-        citEl.textContent = "Sources: " + parsedCitations.map((c) => `[${c.citation_index}] ${c.document_title}`).join(", ");
-        botMsgEl.appendChild(citEl);
-      }
-
-      if (this.config?.capabilities.supports_feedback_buttons) {
-        const fbContainer = document.createElement("div");
-        fbContainer.className = "rag-feedback";
-        fbContainer.innerHTML = `
-          <button class="rag-feedback-btn" data-action="up" title="Helpful">👍</button>
-          <button class="rag-feedback-btn" data-action="down" title="Not helpful">👎</button>
-        `;
-        fbContainer.querySelectorAll<HTMLButtonElement>(".rag-feedback-btn").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const action = btn.getAttribute("data-action");
-            fbContainer.innerHTML = `<span style="font-size:11px;color:var(--rag-muted);">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
-          });
-        });
-        botMsgEl.appendChild(fbContainer);
-      }
-      this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
     } catch (e) {
       botMsgEl.textContent = `Connection error: ${e}`;
     }
+  }
+
+  private async sendAndStream(botMsgEl: HTMLElement, text: string): Promise<number | "ok"> {
+    const response = await fetch(`${this.apiUrl}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.sessionToken}`,
+      },
+      body: JSON.stringify({ query: text }),
+    });
+
+    if (!response.ok) {
+      if (response.status === 401) {
+        return 401; // handled by caller (re-handshake + retry)
+      }
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("retry-after");
+        const wait = retryAfter ? ` Please retry in ${retryAfter}s.` : " Please wait a moment.";
+        botMsgEl.textContent = `Too many requests.${wait}`;
+        return 429;
+      }
+      let detail = "";
+      try { detail = (await response.json())?.error ?? ""; } catch { /* ignore non-JSON body */ }
+      botMsgEl.textContent = `Error ${response.status}: ${detail || response.statusText || "request failed"}`;
+      return response.status;
+    }
+
+    botMsgEl.textContent = "";
+    const reader = response.body?.getReader();
+    if (!reader) return "ok";
+
+    const decoder = new TextDecoder();
+    let accumulatedText = "";
+    let parsedCitations: Citation[] = [];
+    let traceId = "";
+    let currentEvent = "message";
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      // Keep the trailing partial line for the next chunk: an SSE frame always ends with
+      // "\n\n", so any leftover here is an incomplete frame, not a complete line.
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (line.startsWith("event: ")) {
+          currentEvent = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          try {
+            const data = JSON.parse(line.slice(6));
+            if (currentEvent === "token" && data.token) {
+              accumulatedText += data.token;
+              botMsgEl.textContent = accumulatedText;
+            } else if (currentEvent === "citations" && Array.isArray(data.citations)) {
+              parsedCitations = data.citations;
+            } else if (currentEvent === "done") {
+              traceId = data.trace_id || "";
+            } else if (currentEvent === "error") {
+              botMsgEl.textContent = `Error: ${data?.error || "internal error"}`;
+            }
+          } catch {
+            // Ignore non-json SSE lines
+          }
+        }
+      }
+    }
+
+    // Re-render finalized message with citations and feedback controls
+    botMsgEl.textContent = accumulatedText || botMsgEl.textContent;
+    if (traceId) {
+      botMsgEl.setAttribute("data-trace-id", traceId);
+    }
+    if (parsedCitations.length > 0 && this.config?.capabilities.supports_citations) {
+      const citEl = document.createElement("div");
+      citEl.className = "rag-citations";
+      citEl.textContent = "Sources: " + parsedCitations.map((c) => `[${c.citation_index}] ${c.document_title}`).join(", ");
+      botMsgEl.appendChild(citEl);
+    }
+
+    if (this.config?.capabilities.supports_feedback_buttons) {
+      const fbContainer = document.createElement("div");
+      fbContainer.className = "rag-feedback";
+      fbContainer.innerHTML = `
+        <button class="rag-feedback-btn" data-action="up" title="Helpful">👍</button>
+        <button class="rag-feedback-btn" data-action="down" title="Not helpful">👎</button>
+      `;
+      fbContainer.querySelectorAll<HTMLButtonElement>(".rag-feedback-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const action = btn.getAttribute("data-action");
+          fbContainer.innerHTML = `<span style="font-size:11px;color:var(--rag-muted);">Feedback sent (${action === "up" ? "👍" : "👎"})</span>`;
+        });
+      });
+      botMsgEl.appendChild(fbContainer);
+    }
+    this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+    return "ok";
   }
 }
 

@@ -216,3 +216,17 @@ def test_production_composition_root_wires_resolver() -> None:
     from services.api.widget_app import app
 
     assert isinstance(app.tenant_resolver, SqlAlchemyTenantResolver)
+
+
+def test_production_composition_root_wires_generation_pipeline() -> None:
+    """The uvicorn entrypoint ``services.api.widget_app:app`` must wire a real RAG pipeline.
+
+    Guards against regressing to the mock-response branch in ``_handle_chat_stream``: without a
+    ``GenerationPipeline`` the chat stream answers every query with the hardcoded
+    "This is the Enterprise RAG response." stub instead of running search + LLM generation.
+    """
+    from rag_core.generation.pipeline import GenerationPipeline
+    from services.api.widget_app import app
+
+    assert isinstance(app.pipeline, GenerationPipeline)
+
