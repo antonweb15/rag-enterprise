@@ -561,6 +561,15 @@ class WidgetAPIApp:
             }
         )
 
+        # Progress signal so the widget can show "searching" instead of a frozen "Thinking...".
+        await send(
+            {
+                "type": "http.response.body",
+                "body": format_sse_event("status", {"status": "searching"}).encode("utf-8"),
+                "more_body": True,
+            }
+        )
+
         try:
             if self.pipeline is not None:
                 # Use GenerationPipeline
@@ -952,7 +961,14 @@ def _build_widget_generation_pipeline(settings: Settings) -> GenerationPipeline:
         model_name=settings.embedding_model, batch_size=settings.embedding_batch_size
     )
     search_pipeline = build_search_pipeline(session_factory, embedder, settings)
-    return build_generation_pipeline(search_pipeline, settings=settings)
+    pipeline = build_generation_pipeline(search_pipeline, settings=settings)
+    logger.warning(
+        "widget pipeline ready: trace_sink=%s langfuse_host=%s langfuse_configured=%s",
+        type(pipeline.trace_sink).__name__,
+        settings.langfuse_host,
+        bool(settings.langfuse_public_key and settings.langfuse_secret_key),
+    )
+    return pipeline
 
 
 def _build_tenant_resolver(settings: Settings) -> SqlAlchemyTenantResolver:

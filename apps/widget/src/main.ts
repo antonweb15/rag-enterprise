@@ -527,6 +527,8 @@ class RagWidgetElement extends HTMLElement {
               parsedCitations = data.citations;
             } else if (currentEvent === "done") {
               traceId = data.trace_id || "";
+            } else if (currentEvent === "status") {
+              botMsgEl.textContent = data?.status === "searching" ? "Searching documents…" : "Thinking…";
             } else if (currentEvent === "error") {
               botMsgEl.textContent = `Error: ${data?.error || "internal error"}`;
             }
