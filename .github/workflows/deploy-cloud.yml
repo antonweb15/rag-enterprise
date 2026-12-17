@@ -160,3 +160,38 @@ jobs:
             # rollback to .deploy/previous on failure (docs/ops/RUNBOOK.md).
             chmod +x scripts/deploy.sh scripts/rollback.sh
             ./scripts/deploy.sh "${{ steps.img.outputs.sha }}"
+
+  # Email the deploy outcome through the SAME Brevo SMTP relay the product uses
+  # (rag_core.notifications.email / scripts/send_test_email.py): host:587 + STARTTLS, sender
+  # `Confessa <noreply@confessa.by>`. Only the subject differs from the SMTP test message, so mail
+  # filters can key on "[Confessa] Deploy ...". Separate job with `needs:` + `always()` - otherwise
+  # a FAILED deploy would never notify anyone. Credentials live ONLY in GitHub Secrets
+  # (SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_FROM / DEPLOY_NOTIFY_TO); the server .env is not
+  # touched. The send is `continue-on-error` - a flaky relay must not paint a green deploy red.
+  notify:
+    name: Email deploy status
+    needs: build-and-deploy
+    if: ${{ always() && needs.build-and-deploy.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send deploy status email
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: 587
+          secure: false            # STARTTLS on 587, same as rag_core.notifications.email
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          from: Confessa <${{ secrets.SMTP_FROM }}>
+          to: ${{ secrets.DEPLOY_NOTIFY_TO }}
+          subject: "[Confessa] Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || 'FAILED' }} - ${{ github.event.workflow_run.head_sha }}"
+          body: |
+            Status : ${{ needs.build-and-deploy.result }}
+            Commit : ${{ github.event.workflow_run.head_sha }}
+            Author : ${{ github.event.workflow_run.head_commit.author.name }}
+            Message: ${{ github.event.workflow_run.head_commit.message }}
+            Run    : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Rollback: set CLOUD_IMAGE=...:cloud-${{ github.event.workflow_run.head_sha }} in /opt/rag/.env
+            and run `docker compose -f docker-compose.prod.yml pull && up -d` (docs/ops/RUNBOOK.md).
