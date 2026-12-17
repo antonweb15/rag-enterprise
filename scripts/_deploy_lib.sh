@@ -16,8 +16,13 @@ tag_of() { echo "${1##*:}"; }
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
+# Standalone runs (cron backup) have no CLOUD_IMAGE: reuse the image of the running stack.
+current_image() {
+  docker ps --filter label=com.docker.compose.service=admin-api --format '{{.Image}}' | head -1
+}
+
 MIN_FREE_GB="${MIN_FREE_GB:-5}"
-KEEP_DUMPS="${KEEP_DUMPS:-5}"
+KEEP_DUMPS="${KEEP_DUMPS:-2}"
 
 free_gb() { df -Pk / | awk 'NR==2 {print int($4/1024/1024)}'; }
 
@@ -85,7 +90,9 @@ db_dump() {
   mkdir -p "$DUMP_DIR"
   file="$DUMP_DIR/$name.sql.gz"
   log "db dump -> $file"
-  pg_run 'pg_dump --no-owner --no-privileges --clean --if-exists "$PGURL"' | gzip > "$file"
+  # never keep a failed/partial dump: it would occupy a retention slot of a good one
+  pg_run 'pg_dump --no-owner --no-privileges --clean --if-exists "$PGURL"' | gzip > "$file" \
+    || { rm -f "$file"; die "db dump failed"; }
   # keep the KEEP_DUMPS most recent deploy dumps
   ls -1t "$DUMP_DIR"/*.sql.gz 2>/dev/null | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f
 }

@@ -37,7 +37,7 @@ Rollback: `cp .env.bak-<ts> .env && docker compose -f docker-compose.prod.yml up
 
 ## Phase 3 — backups and Supabase decommission
 - Cron: `15 3 * * * cd /opt/rag && ./scripts/db_backup.sh >> backups/daily/cron.log 2>&1`
-  (keeps `DAILY_KEEP=14` dumps in `backups/daily`). Deploy dumps (`scripts/deploy.sh`) now also run
+  (keeps 2 newest dumps in `backups/daily` + 2 newest in R2 `db-backups/`, count-based pruning). Deploy dumps (`scripts/deploy.sh`) now also run
   inside the `postgres-pgvector` container.
 - Keep Supabase 7–14 days as fallback, take a full `pg_dump` archive, then pause/delete the project.
 - Watch `free -h`: Postgres (~1–1.5 GB) + worker (4 GiB limit) + APIs + Caddy.
