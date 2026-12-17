@@ -292,6 +292,21 @@ def test_raw_chunk_text_strictly_omitted_from_traces() -> None:
     assert masked["page_content"] == "[RAW_TEXT_OMITTED]"
 
 
+def _otel_spans(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flattens recorded OTLP batches into a flat list of OTEL spans."""
+    spans: list[dict[str, Any]] = []
+    for batch in batches:
+        for resource in batch.get("resourceSpans", []):
+            for scope in resource.get("scopeSpans", []):
+                spans.extend(scope.get("spans", []))
+    return spans
+
+
+def _attr_map(attrs: list[dict[str, Any]]) -> dict[str, str]:
+    """Maps an OTEL attribute list to ``{key: stringValue}``."""
+    return {a["key"]: a["value"]["stringValue"] for a in attrs if "stringValue" in a["value"]}
+
+
 @pytest.mark.asyncio
 async def test_langfuse_trace_sink_span_tree_contract() -> None:
     """Verifies the complete 5-span tree contract (intent, condensation, retrieval, rerank, llm)."""
@@ -349,23 +364,22 @@ async def test_langfuse_trace_sink_span_tree_contract() -> None:
     await sink.flush()
 
     assert len(recorded_batches) > 0
-    batch = recorded_batches[0]["batch"]
+    spans = _otel_spans(recorded_batches)
 
-    # Check trace creation
-    trace_events = [e for e in batch if e["type"] == "trace-create"]
-    assert len(trace_events) == 1
-    t_body = trace_events[0]["body"]
-    assert t_body["id"] == resp.trace_id
-    assert t_body["metadata"]["tenant_id"] == str(user.tenant_id)
-    assert t_body["metadata"]["environment"] == "saas_cloud"
-    assert t_body["metadata"]["channel"] == "web"
-    assert t_body["metadata"]["access_level"] == 0
-    assert t_body["sessionId"] == "session_1"
+    # Root span carries trace-level attributes (it has no parentSpanId).
+    root_spans = [s for s in spans if "parentSpanId" not in s]
+    assert len(root_spans) == 1
+    root_attrs = _attr_map(root_spans[0]["attributes"])
+    assert root_attrs["langfuse.trace.name"] == "rag_query_pipeline"
+    assert json.loads(root_attrs["langfuse.trace.metadata.tenant_id"]) == str(user.tenant_id)
+    assert json.loads(root_attrs["langfuse.trace.metadata.environment"]) == "saas_cloud"
+    assert json.loads(root_attrs["langfuse.trace.metadata.channel"]) == "web"
+    assert json.loads(root_attrs["langfuse.trace.metadata.access_level"]) == 0
+    assert root_attrs["langfuse.session.id"] == "session_1"
 
-    # Check 5 spans
-    span_events = [e for e in batch if e["type"] in ("span-create", "generation-create")]
-    span_names = {e["body"]["name"] for e in span_events}
-
+    # 5 child observation spans reference the root via parentSpanId.
+    child_spans = [s for s in spans if "parentSpanId" in s]
+    span_names = {s["name"] for s in child_spans}
     expected_spans = {
         "intent_routing",
         "query_condensation",
@@ -375,21 +389,25 @@ async def test_langfuse_trace_sink_span_tree_contract() -> None:
     }
     assert expected_spans.issubset(span_names), f"Missing spans: {expected_spans - span_names}"
 
-    # Verify retrieval span has chunk_ids and scores, but NO raw chunk text
-    retrieval_span = next(e["body"] for e in span_events if e["body"]["name"] == "hybrid_retrieval")
-    assert "chunk_ids" in retrieval_span["output"]
-    assert "scores" in retrieval_span["output"]
-    assert "chunk_content" not in retrieval_span["output"]
+    # Retrieval span: chunk_ids + scores, no raw chunk text.
+    retrieval = next(s for s in child_spans if s["name"] == "hybrid_retrieval")
+    retrieval_out = json.loads(_attr_map(retrieval["attributes"])["langfuse.observation.output"])
+    assert "chunk_ids" in retrieval_out
+    assert "scores" in retrieval_out
+    assert "chunk_content" not in retrieval_out
 
-    # Verify reranking span has reranked_count and confidence_gate_passed
-    rerank_span = next(e["body"] for e in span_events if e["body"]["name"] == "reranking")
-    assert "flashrank_scores" in rerank_span["output"]
-    assert "confidence_gate_passed" in rerank_span["output"]
+    # Reranking span.
+    rerank = next(s for s in child_spans if s["name"] == "reranking")
+    rerank_out = json.loads(_attr_map(rerank["attributes"])["langfuse.observation.output"])
+    assert "flashrank_scores" in rerank_out
+    assert "confidence_gate_passed" in rerank_out
 
-    # Verify llm_call span has model and metrics
-    llm_span = next(e["body"] for e in span_events if e["body"]["name"] == "llm_call")
-    assert "model" in llm_span or "model_id" in llm_span["output"]
-    assert "answer_length" in llm_span["output"]
+    # llm_call span is a generation with model + metrics.
+    llm = next(s for s in child_spans if s["name"] == "llm_call")
+    llm_attrs = _attr_map(llm["attributes"])
+    assert llm_attrs["langfuse.observation.type"] == "generation"
+    llm_out = json.loads(llm_attrs["langfuse.observation.output"])
+    assert "answer_length" in llm_out
 
 
 @pytest.mark.asyncio
@@ -478,7 +496,7 @@ async def test_langfuse_sampling_rate() -> None:
     )
     await full_sink.flush()
     assert len(batches) == 1
-    assert len(batches[0]["batch"]) == 2  # trace-create + span-create
+    assert len(_otel_spans(batches)) == 2  # trace root + 1 child span
 
 
 @pytest.mark.asyncio
@@ -734,11 +752,12 @@ async def test_first_turn_query_condensation_span_emitted() -> None:
     await sink.flush()
 
     assert len(recorded_batches) > 0
-    batch = recorded_batches[0]["batch"]
-    span_names = [e["body"]["name"] for e in batch if "name" in e["body"]]
+    spans = _otel_spans(recorded_batches)
+    span_names = [s["name"] for s in spans]
     assert "query_condensation" in span_names
-    qc_span = next(e["body"] for e in batch if e["body"].get("name") == "query_condensation")
-    assert qc_span["output"]["was_condensed"] is False
+    qc = next(s for s in spans if s["name"] == "query_condensation")
+    qc_out = json.loads(_attr_map(qc["attributes"])["langfuse.observation.output"])
+    assert qc_out["was_condensed"] is False
 
 
 @pytest.mark.asyncio
@@ -770,9 +789,11 @@ async def test_background_auto_flush() -> None:
     await asyncio.sleep(0.05)
 
     assert len(batches) >= 1
-    event_types = [e["type"] for b in batches for e in b["batch"]]
-    assert "trace-create" in event_types
-    assert "score-create" in event_types
+    assert len(_otel_spans(batches)) >= 1  # trace root span flushed via OTEL
+    score_events = [
+        e for b in batches for e in b.get("batch", []) if e.get("type") == "score-create"
+    ]
+    assert len(score_events) >= 1
 
 
 def test_build_generation_pipeline_auto_wires_langfuse_sink() -> None:
