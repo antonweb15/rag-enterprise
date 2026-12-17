@@ -251,7 +251,7 @@ def test_cutover_runs_an_automatic_post_switch_smoke() -> None:
     assert "verify_local" in cutover
     assert ".env.bak-" in cutover and "rollback.sh" in cutover
     # The app_user password must never reach argv (`ps aux` / pg_stat_activity).
-    assert "psql -q" in text and "-c \"ALTER ROLE app_user" not in text
+    assert "psql -q" in text and '-c "ALTER ROLE app_user' not in text
 
 
 def test_db_health_check_script_exists_and_is_wired() -> None:
@@ -260,8 +260,15 @@ def test_db_health_check_script_exists_and_is_wired() -> None:
     text = script.read_text(encoding="utf-8")
     # Disk / RAM / DB growth, and above all the age of the last dump: a silently broken backup is
     # worse than a full disk. Reuses the product SMTP path, with an anti-spam cooldown.
-    for marker in ("df -P", "MemAvailable", "pg_database_size", "child_chunks",
-                   "BACKUP_AGE_H_MAX", "ALERT_COOLDOWN_H", "rag_core.notifications.email"):
+    for marker in (
+        "df -P",
+        "MemAvailable",
+        "pg_database_size",
+        "child_chunks",
+        "BACKUP_AGE_H_MAX",
+        "ALERT_COOLDOWN_H",
+        "rag_core.notifications.email",
+    ):
         assert marker in text, marker
 
 
