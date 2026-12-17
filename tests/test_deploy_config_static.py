@@ -232,6 +232,19 @@ def test_deploy_workflow_asserts_notify_config_and_reports_cancelled() -> None:
     assert "'CANCELLED'" in text
 
 
+def test_deploy_email_mirrors_the_smtp_smoke_and_subject_has_no_sha() -> None:
+    text = _deploy_workflow()
+    # The subject must be a bare "Deploy SUCCESS" (computed from the job result) - the raw commit
+    # SHA used to be appended after the status and cluttered the subject line.
+    assert 'echo "subject=Deploy ${STATUS}"' in text
+    assert "- ${{ github.event.workflow_run.head_sha }}" not in text
+    # The deploy alert reuses the SAME visual language as the live SMTP smoke test
+    # (tests/test_live_email.py): a green checkmark hero and a "Success" badge.
+    assert "&#9989;" in text
+    assert "Success &#127881;" in text
+    assert "html_body: ${{ steps.email.outputs.html }}" in text
+
+
 def test_runbook_matches_the_self_hosted_db_reality() -> None:
     text = (ROOT / "docs" / "ops" / "RUNBOOK.md").read_text(encoding="utf-8")
     assert "DB — managed Supabase" not in text

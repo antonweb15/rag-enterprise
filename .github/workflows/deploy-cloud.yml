@@ -209,11 +209,13 @@ jobs:
 
   # Email the deploy outcome through the SAME Brevo SMTP relay the product uses
   # (rag_core.notifications.email / scripts/send_test_email.py): host:587 + STARTTLS, sender
-  # `Confessa <noreply@confessa.by>`. Only the subject differs from the SMTP test message, so mail
-  # filters can key on "Deploy ...". Separate job with `needs:` + `always()` - otherwise
-  # a FAILED deploy would never notify anyone. Credentials live ONLY in GitHub Secrets
-  # (SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_FROM / DEPLOY_NOTIFY_TO); the server .env is not
-  # touched. The send is `continue-on-error` - a flaky relay must not paint a green deploy red.
+  # `Confessa <noreply@confessa.by>`. The message REUSES the live SMTP smoke template
+  # (tests/test_live_email.py) - green checkmark hero, "Success" badge - so every deploy alert
+  # looks exactly like the "Email Test" message and the subject is a bare "Deploy SUCCESS" (no SHA).
+  # Separate job with `needs:` + `always()` - otherwise a FAILED deploy would never notify anyone.
+  # Credentials live ONLY in GitHub Secrets (SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_FROM /
+  # DEPLOY_NOTIFY_TO); the server .env is not touched. The send is `continue-on-error` - a flaky
+  # relay must not paint a green deploy red.
   notify:
     name: Email deploy status
     needs: build-and-deploy
@@ -235,6 +237,111 @@ jobs:
             echo "::error::deploy notifications are not configured, missing secrets:$missing"
             exit 1
           fi
+      # Build the subject + multipart body (plain text + HTML) here so the message mirrors the
+      # SMTP smoke test's design and the subject is a bare "Deploy SUCCESS" with no commit SHA.
+      # `cancelled` must NOT read as FAILED: with concurrency.cancel-in-progress two pushes in a
+      # row routinely cancel the first run, and a stream of false "FAILED" devalues the alert.
+      # Author/message are passed via `env:` (not interpolated into the script) so a hostile commit
+      # message cannot inject shell; they are HTML-escaped before they reach the body.
+      - name: Prepare deploy email
+        id: email
+        shell: bash
+        env:
+          RESULT: ${{ needs.build-and-deploy.result }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          AUTHOR: ${{ github.event.workflow_run.head_commit.author.name }}
+          MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          html_escape() {
+            local s="$1"
+            s="${s//&/&amp;}"
+            s="${s//</&lt;}"
+            s="${s//>/&gt;}"
+            s="${s//\"/&quot;}"
+            printf '%s' "$s"
+          }
+
+          case "${RESULT}" in
+            success)
+              STATUS='SUCCESS'
+              HEADER_GRADIENT='linear-gradient(135deg,#6a5cff 0%,#20c6ff 100%)'
+              HERO_ICON='&#9989;'
+              BADGE='Success &#127881;'
+              BADGE_COLOR='#1a7f37'
+              LEAD='The latest commit was successfully deployed to the production VPS.'
+              ROLLBACK_HTML="<p style=\"margin:0;font-size:14px;line-height:1.6;color:#8990a8;\">Rollback: set <code>CLOUD_IMAGE=...:cloud-${SHA}</code> in <code>/opt/rag/.env</code> and run <code>docker compose -f docker-compose.prod.yml pull &amp;&amp; up -d</code> (docs/ops/RUNBOOK.md).</p>"
+              ROLLBACK_TEXT="Rollback: set CLOUD_IMAGE=...:cloud-${SHA} in /opt/rag/.env and run 'docker compose -f docker-compose.prod.yml pull && up -d' (docs/ops/RUNBOOK.md)."
+              ;;
+            cancelled)
+              STATUS='CANCELLED'
+              HEADER_GRADIENT='linear-gradient(135deg,#8892a6 0%,#c2c9d8 100%)'
+              HERO_ICON='&#9208;'
+              BADGE='Cancelled'
+              BADGE_COLOR='#6b7280'
+              LEAD='This deploy was cancelled before completion (a newer run superseded it).'
+              ROLLBACK_HTML=''
+              ROLLBACK_TEXT='A newer run superseded this one (concurrency.cancel-in-progress); no action is required.'
+              ;;
+            *)
+              STATUS='FAILED'
+              HEADER_GRADIENT='linear-gradient(135deg,#ff5c5c 0%,#ff8a00 100%)'
+              HERO_ICON='&#10060;'
+              BADGE='Failed &#10060;'
+              BADGE_COLOR='#d32f2f'
+              LEAD='The latest deploy FAILED and needs attention.'
+              ROLLBACK_HTML="<p style=\"margin:0;font-size:14px;line-height:1.6;color:#8990a8;\">The deploy script auto-rolls back when services do not become healthy &mdash; check the VPS log (<code>.deploy/history.log</code>) and docs/ops/ROLLBACK_DEPLOY.md.</p>"
+              ROLLBACK_TEXT='The deploy script auto-rolls back on failure; check the VPS log (.deploy/history.log).'
+              ;;
+          esac
+          AUTHOR_HTML="$(html_escape "${AUTHOR:-unknown}")"
+          MESSAGE_HTML="$(html_escape "${MESSAGE:-}")"
+          MESSAGE_HTML="${MESSAGE_HTML//$'\n'/<br>}"
+
+          TEXT_BODY="Deploy ${STATUS}
+
+          Status : ${RESULT}
+          Commit : ${SHA}
+          Author : ${AUTHOR:-unknown}
+          Message: ${MESSAGE:-}
+          Run    : ${RUN_URL}
+
+          ${ROLLBACK_TEXT}"
+
+          HTML=$(cat <<EOF_HTML
+          <div style="margin:0;padding:24px;background-color:#f4f6fb;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(20,30,60,0.10);">
+          <tr><td style="background:${HEADER_GRADIENT};padding:32px 28px;text-align:center;">
+          <div style="font-size:40px;line-height:1;margin-bottom:10px;">${HERO_ICON}</div>
+          <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:700;">Deploy ${STATUS}</h1></td></tr>
+          <tr><td style="padding:32px 28px;color:#2b2f45;">
+          <p style="margin:0 0 16px;font-size:18px;font-weight:600;color:${BADGE_COLOR};">${BADGE}</p>
+          <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4a5068;">${LEAD}</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;font-size:13px;line-height:1.8;color:#4a5068;">
+          <tr><td style="padding:0 12px 0 0;color:#8990a8;white-space:nowrap;vertical-align:top;">Commit</td><td style="padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${SHA}</td></tr>
+          <tr><td style="padding:0 12px 0 0;color:#8990a8;white-space:nowrap;vertical-align:top;">Author</td><td style="padding:0;">${AUTHOR_HTML}</td></tr>
+          <tr><td style="padding:0 12px 0 0;color:#8990a8;white-space:nowrap;vertical-align:top;">Message</td><td style="padding:0;">${MESSAGE_HTML}</td></tr>
+          <tr><td style="padding:0 12px 0 0;color:#8990a8;white-space:nowrap;vertical-align:top;">Run</td><td style="padding:0;"><a href="${RUN_URL}" style="color:#6a5cff;">${RUN_URL}</a></td></tr>
+          </table>
+          ${ROLLBACK_HTML}
+          </td></tr>
+          <tr><td style="padding:18px 28px;background:#f4f6fb;text-align:center;font-size:12px;color:#9aa0b8;">Sent automatically by GitHub Actions CI</td></tr>
+          </table></div>
+          EOF_HTML
+          )
+
+          {
+            echo "subject=Deploy ${STATUS}"
+            echo "body<<EMAIL_BODY_EOF"
+            printf '%s\n' "${TEXT_BODY}"
+            echo "EMAIL_BODY_EOF"
+            echo "html<<EMAIL_HTML_EOF"
+            printf '%s\n' "${HTML}"
+            echo "EMAIL_HTML_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Send deploy status email
         continue-on-error: true
         # Pinned to a full commit SHA (a mutable tag like v3 can be re-pointed at malicious code
@@ -248,15 +355,6 @@ jobs:
           password: ${{ secrets.SMTP_PASSWORD }}
           from: Confessa <${{ secrets.SMTP_FROM }}>
           to: ${{ secrets.DEPLOY_NOTIFY_TO }}
-          # `cancelled` must NOT read as FAILED: with concurrency.cancel-in-progress two pushes in a
-          # row routinely cancel the first run, and a stream of false "FAILED" devalues the alert.
-          subject: "Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || (needs.build-and-deploy.result == 'cancelled' && 'CANCELLED' || 'FAILED') }} - ${{ github.event.workflow_run.head_sha }}"
-          body: |
-            Status : ${{ needs.build-and-deploy.result }}
-            Commit : ${{ github.event.workflow_run.head_sha }}
-            Author : ${{ github.event.workflow_run.head_commit.author.name }}
-            Message: ${{ github.event.workflow_run.head_commit.message }}
-            Run    : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            Rollback: set CLOUD_IMAGE=...:cloud-${{ github.event.workflow_run.head_sha }} in /opt/rag/.env
-            and run `docker compose -f docker-compose.prod.yml pull && up -d` (docs/ops/RUNBOOK.md).
+          subject: ${{ steps.email.outputs.subject }}
+          body: ${{ steps.email.outputs.body }}
+          html_body: ${{ steps.email.outputs.html }}
