@@ -57,10 +57,18 @@ COPY packages ./packages
 # index up-front means the ML extras below see torch already satisfied and never pull the default
 # CUDA build from PyPI (which drags in ~2-3 GB of nvidia-cu* wheels, blowing up image size and
 # the build cache / disk). bge-m3 + FlashRank run fine on CPU.
+#
+# torchvision is installed from the SAME CPU index and is NOT optional: transformers' "fast"
+# image processors (which Docling's layout model docling-layout-heron / rt_detr_v2 uses) import
+# torchvision.transforms.v2 lazily. Without it `AutoImageProcessor` fails with the opaque
+# "Could not import module 'AutoImageProcessor'. Are this object's requirements defined
+# correctly?" at the first PDF upload. transformers is pinned <5 for the same reason: 5.x broke
+# those lazy imports and upstream docling pins it too (docling-project/docling#3090, #3303).
 RUN python -m pip install --upgrade pip \
-    && pip install --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision \
     && pip install ".[ingestion,retrieval,channels]" \
-    && pip install "uvicorn[standard]>=0.30"
+    && pip install "uvicorn[standard]>=0.30" \
+    && python -c "from transformers import AutoImageProcessor; import torchvision; print('image stack ok')"
 
 # Open transport layer, migrations, entrypoint and the pre-built admin SPA.
 COPY services ./services

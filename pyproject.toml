@@ -36,7 +36,14 @@ dependencies = [
 # Taskiq Postgres queue). They are imported LAZILY in rag_core.ingestion, so the core package and
 # its unit tests work without them installed; install this extra to run a real ingest worker.
 ingestion = [
-    "docling>=2.0",
+    "docling>=2.0,<3",
+    # transformers 5.x broke the lazy imports behind AutoImageProcessor, on which Docling's
+    # layout model (docling-layout-heron / rt_detr_v2) depends - a PDF upload then dies with
+    # "Failed to load image processor ... Could not import module 'AutoImageProcessor'".
+    # Upstream docling pins it below 5 as well; torchvision is required by the fast image
+    # processors and is not pulled in by transformers itself.
+    "transformers>=4.49,<5",
+    "torchvision>=0.17",
     "pypdf>=4.0",
     "FlagEmbedding>=1.2",
     # taskiq 0.13 dropped taskiq.compat.model_dump which taskiq-pg 0.2 still imports.
