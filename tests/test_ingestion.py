@@ -12,6 +12,7 @@ Covers the plan's required test matrix:
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -189,7 +190,76 @@ def test_parser_dispatches_rich_formats_to_docling() -> None:
     assert len(converter.converted) == 1
 
 
-def test_parser_rejects_oversized_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+def _long_pdf(width: float = 600.0, height: float = 3000.0) -> bytes:
+    """A one-page PDF with a text run near the top and another near the bottom."""
+    from pypdf import PageObject, PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    page = PageObject.create_blank_page(width=width, height=height)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    contents = DecodedStreamObject()
+    contents.set_data(
+        f"BT /F1 24 Tf 1 0 0 1 50 {height - 100:.0f} Tm (TOPTEXT) Tj ET\n"
+        "BT /F1 24 Tf 1 0 0 1 50 50 Tm (BOTTOMTEXT) Tj ET\n".encode()
+    )
+    page[NameObject("/Contents")] = contents
+    writer = PdfWriter()
+    writer.add_page(page)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_split_large_pdf_pages_tiles_a_long_page_in_reading_order() -> None:
+    from pypdf import PdfReader
+
+    from rag_core.ingestion.parser import PDF_TILE_POINTS, split_large_pdf_pages
+
+    split = split_large_pdf_pages(_long_pdf())
+    assert split is not None
+    pages = PdfReader(BytesIO(split)).pages
+    assert len(pages) == 4  # 3000pt / 842pt => 4 tiles, one column
+    assert all(float(page.mediabox.height) <= PDF_TILE_POINTS + 100 for page in pages)
+    # Top-to-bottom order, and each text run lands on exactly one tile (no duplication).
+    texts = [page.extract_text() or "" for page in pages]
+    assert "TOPTEXT" in texts[0] and "BOTTOMTEXT" not in texts[0]
+    assert "BOTTOMTEXT" in texts[-1] and "TOPTEXT" not in texts[-1]
+    assert sum("TOPTEXT" in text for text in texts) == 1
+    assert sum("BOTTOMTEXT" in text for text in texts) == 1
+
+
+def test_split_large_pdf_pages_keeps_normal_pdfs_single_page() -> None:
+    from pypdf import PdfReader
+
+    from rag_core.ingestion.parser import split_large_pdf_pages
+
+    split = split_large_pdf_pages(_long_pdf(width=595.0, height=842.0))
+    assert split is not None
+    assert len(PdfReader(BytesIO(split)).pages) == 1
+
+
+def test_parser_splits_oversized_pdf_instead_of_failing() -> None:
+    converter = _FakeDoclingConverter()
+    parser = DocumentParser(docling_converter=converter)
+
+    parsed = parser.parse("catalog.pdf", _long_pdf(width=1920.0, height=21420.0))
+
+    assert parsed.metadata["pdf_pages_split"] is True
+    assert parsed.text == "parsed markdown body"
+
+
+def test_parser_rejects_oversized_pdf_that_cannot_be_split(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from rag_core.ingestion.parser import PageTooLargeError
 
     parser = DocumentParser(docling_converter=_FakeDoclingConverter())
