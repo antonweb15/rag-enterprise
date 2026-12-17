@@ -1,21 +1,22 @@
-# Откат базы данных
+# Database rollback
 
-База — self-hosted Postgres 17 + pgvector, контейнер `postgres-pgvector` на VPS,
-данные в docker-томе `rag_pgdata`. Все команды выполняются на сервере из `/opt/rag`.
+The database is a self-hosted Postgres 17 + pgvector, container `postgres-pgvector` on the VPS,
+data in the docker volume `rag_pgdata`. All commands run on the server from `/opt/rag`.
 
-## 1. Какие копии есть
+## 1. Which copies exist
 
-| Где | Что это | Когда создаётся | Сколько хранится |
+| Where | What it is | When it is created | Retention |
 |---|---|---|---|
-| `backups/daily/daily-*.sql.gz` | ночной дамп (только данные + схема, `--clean --if-exists`) | cron, 03:15 UTC | 2 последних (`DAILY_KEEP`) |
-| `backups/deploy/pre-<tag>.sql.gz` | дамп перед каждым деплоем | `scripts/deploy.sh` | 2 последних (`KEEP_DUMPS`) |
-| `s3://<S3_DEFAULT_BUCKET>/db-backups/daily-*.sql.gz` | копия ночного дампа в Cloudflare R2 | после ночного дампа | 2 последних (`R2_KEEP`) |
-| `.deploy/last_dump` | путь к дампу, снятому последним деплоем | `scripts/deploy.sh` | — |
+| `backups/daily/daily-*.sql.gz` | nightly dump (schema + data, `--clean --if-exists`) | cron, 03:15 UTC | last 2 (`DAILY_KEEP`) |
+| `backups/deploy/pre-<tag>.sql.gz` | dump taken before every deploy | `scripts/deploy.sh` | last `KEEP_DUMPS` |
+| `s3://<S3_DEFAULT_BUCKET>/db-backups/daily-*.sql.gz` | copy of the nightly dump in Cloudflare R2 | right after the nightly dump | last `R2_KEEP` |
+| `.deploy/last_dump` | path to the dump taken by the last deploy | `scripts/deploy.sh` | — |
 
-Удаление везде по количеству, а не по возрасту: если сервер простоял несколько дней,
-старые копии не исчезнут.
+Pruning is by COUNT everywhere, not by age: if the server was idle for a few days, the old
+copies do not disappear. Defaults live in `scripts/_deploy_lib.sh` / `scripts/db_backup.sh`.
+Freshness of the newest dump is monitored by `scripts/db_health_check.sh` (see RUNBOOK §7).
 
-## 2. Выбрать копию
+## 2. Pick a copy
 
 ```bash
 cd /opt/rag
@@ -23,7 +24,7 @@ ls -lt backups/daily backups/deploy
 cat .deploy/last_dump
 ```
 
-Если локальных копий нет — скачать из R2:
+If there is no local copy, download one from R2:
 
 ```bash
 set -a; . ./.env; set +a
@@ -34,32 +35,32 @@ docker run --rm -v /opt/rag/backups/daily:/data \
   "s3://$S3_DEFAULT_BUCKET/db-backups/" /data/ --exclude '*' --include 'daily-*.sql.gz'
 ```
 
-Проверить целостность перед восстановлением: `gzip -t backups/daily/<файл>.sql.gz`.
+Check integrity before restoring: `gzip -t backups/daily/<file>.sql.gz`.
 
-## 3. Откат (основной путь)
+## 3. Rollback (the main path)
 
-Восстановление ПЕРЕЗАПИСЫВАЕТ текущие данные: всё, что записано после выбранного дампа,
-будет потеряно. Поэтому сначала снимается страховочный дамп текущего состояния.
+A restore OVERWRITES the current data: everything written after the chosen dump is lost.
+That is why a safety dump of the current state is taken first.
 
 ```bash
 cd /opt/rag
 docker compose -f docker-compose.prod.yml stop ingestion-worker admin-api widget-api telegram-bot
 
 source scripts/_deploy_lib.sh
-db_dump "before-restore-$(date -u +%Y%m%dT%H%M%SZ)"   # страховка, попадёт в backups/deploy
-db_restore backups/daily/<выбранный-файл>.sql.gz      # дамп с --clean --if-exists, применяется поверх
+db_dump "before-restore-$(date -u +%Y%m%dT%H%M%SZ)"   # safety net, lands in backups/deploy
+db_restore backups/daily/<chosen-file>.sql.gz         # dump is --clean --if-exists, applied on top
 
 CLOUD_IMAGE=$(cat .deploy/current) docker compose -f docker-compose.prod.yml up -d
 ```
 
-`db_restore` работает внутри контейнера базы (наружу порт не опубликован) и падает
-на первой же ошибке (`ON_ERROR_STOP=1`).
+`db_restore` runs inside the database container (no port is published to the host) and aborts on
+the first error (`ON_ERROR_STOP=1`).
 
-## 4. Проверка после отката
+## 4. Verification after a rollback
 
 ```bash
 cd /opt/rag
-CLOUD_IMAGE=$(cat .deploy/current) docker compose -f docker-compose.prod.yml ps   # все healthy
+CLOUD_IMAGE=$(cat .deploy/current) docker compose -f docker-compose.prod.yml ps   # all healthy
 docker compose -f docker-compose.prod.yml exec -T postgres-pgvector \
   psql -U postgres -d postgres -c "SELECT count(*) FROM documents" \
   -c "SELECT count(*) FROM child_chunks WHERE embedding IS NOT NULL" \
@@ -68,32 +69,34 @@ docker compose -f docker-compose.prod.yml exec -T postgres-pgvector \
 curl -s -o /dev/null -w '%{http_code}\n' https://test-admin.confessa.by/
 ```
 
-Затем вручную: вход в админку, живой статус документа (SSE), загрузка файла,
-ответ Playground с источниками.
+The same checks are automated as `./scripts/migrate_from_supabase.sh verify_local` (row/embedding
+counts, HNSW indexes, the status trigger and an RLS smoke test) — prefer it over typing SQL by hand.
+Then check manually: admin login, live document status (SSE), file upload, a Playground answer
+with sources.
 
-## 5. Откат вместе с деплоем
+## 5. Rolling back database and deploy together
 
-Если нужно вернуть и образ, и базу к состоянию до последнего деплоя:
+To return both the image and the database to the pre-deploy state:
 
 ```bash
 ./scripts/rollback.sh --with-db
 ```
 
-Скрипт восстановит дамп из `.deploy/last_dump` (спросит подтверждение) и поднимет
-предыдущий образ. Подробности — `docs/ops/ROLLBACK_DEPLOY.md`.
+The script restores the dump from `.deploy/last_dump` (asking for confirmation) and brings the
+previous image up. Details: `docs/ops/ROLLBACK_DEPLOY.md`.
 
-## 6. Если база не поднимается вообще
+## 6. If the database does not start at all
 
-1. Логи: `docker compose -f docker-compose.prod.yml logs --tail=200 postgres-pgvector`.
-2. Том с данными цел? `docker volume inspect rag_pgdata`. Том НЕ удалять —
-   пересоздание контейнера данные не трогает.
-3. Крайний случай (повреждённый том): остановить стек, `docker volume rm rag_pgdata`,
-   затем пройти фазу 0 из `docs/ops/SUPABASE_TO_LOCAL_PG.md`
-   (`./scripts/migrate_from_supabase.sh prepare` создаст схему, роли и RLS)
-   и восстановить дамп по разделу 3.
+1. Logs: `docker compose -f docker-compose.prod.yml logs --tail=200 postgres-pgvector`.
+2. Is the data volume intact? `docker volume inspect rag_pgdata`. Do NOT delete it — recreating
+   the container does not touch the data.
+3. Last resort (corrupted volume): stop the stack, `docker volume rm rag_pgdata`, then run
+   phase 0 from `docs/ops/SUPABASE_TO_LOCAL_PG.md`
+   (`./scripts/migrate_from_supabase.sh prepare` recreates schema, roles and RLS)
+   and restore a dump as in §3.
 
-## 7. Чего делать нельзя
+## 7. What not to do
 
-- Восстанавливать дамп при работающем `ingestion-worker` — он пишет в те же таблицы.
-- Удалять `rag_pgdata`, пока не проверена целостность хотя бы одной копии (`gzip -t`).
-- Откатываться на копию, не сняв страховочный дамп текущего состояния.
+- Do not restore a dump while `ingestion-worker` is running — it writes to the same tables.
+- Do not delete `rag_pgdata` before at least one copy has been verified with `gzip -t`.
+- Do not roll back to a copy without taking a safety dump of the current state first.

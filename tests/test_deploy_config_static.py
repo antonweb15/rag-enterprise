@@ -178,3 +178,96 @@ def test_private_ops_dirs_are_gitignored() -> None:
     text = (ROOT / ".gitignore").read_text(encoding="utf-8")
     for rule in ("/ops/private/", "/drafts/", "/.deploy/", ".env.*", "!.env.example"):
         assert rule in text.splitlines(), rule
+
+
+# --- post-migration (Supabase -> self-hosted postgres-pgvector) regression guards -------------
+
+
+def test_prod_compose_has_no_stale_supabase_wiring() -> None:
+    # The DB is self-hosted now. Historical references are fine (they explain WHY things look the
+    # way they do), but anything presenting Supabase as the live DB is misinformation for whoever
+    # reads this file in six months - and `enable_ipv6` existed only for its IPv6-only DSN.
+    allowed = (
+        "former Supabase",
+        "SUPABASE_TO_LOCAL_PG.md",
+        "replaces managed Supabase",
+        "migrate_from_supabase.sh",
+        "managed\n",  # line wrap of the TODO note below
+        "Supabase direct DSN (IPv6-ONLY)",
+    )
+    stale = [
+        line
+        for line in _compose().splitlines()
+        if "Supabase" in line and not any(a.strip() in line for a in allowed)
+    ]
+    assert not stale, f"stale Supabase wiring in docker-compose.prod.yml: {stale}"
+    if "enable_ipv6" in _compose():
+        assert "TODO(next-window)" in _compose(), (
+            "enable_ipv6 was only needed for the IPv6-only Supabase DSN; keep the removal TODO "
+            "next to it or drop the key in a maintenance window"
+        )
+
+
+def test_prod_compose_bounds_cpu_of_db_and_worker() -> None:
+    # On a 4-core VPS a heavy indexing run must not starve the DB (or vice versa) and take
+    # admin/widget down with it. compose v2 non-swarm honours the short `cpus:` form only.
+    text = _compose()
+    assert "cpus: ${PG_CPUS:-" in text
+    assert "cpus: ${INGEST_WORKER_CPUS:-" in text
+    # torch sizes its thread pools by the HOST core count and would thrash against the quota.
+    assert "OMP_NUM_THREADS" in text and "TORCH_NUM_THREADS" in text
+
+
+def test_deploy_workflow_pins_third_party_action_by_sha() -> None:
+    text = _deploy_workflow()
+    assert "action-send-mail@v3" not in text, "mutable tag: pin the action to a full commit SHA"
+    assert re.search(r"action-send-mail@[0-9a-f]{40}", text), "action must be pinned by SHA"
+
+
+def test_deploy_workflow_asserts_notify_config_and_reports_cancelled() -> None:
+    text = _deploy_workflow()
+    # Missing notification secrets must fail loudly instead of silently sending nothing.
+    assert "DEPLOY_NOTIFY_TO is not" in text or "missing secrets" in text
+    # A cancelled run (concurrency.cancel-in-progress) is not a failure.
+    assert "'CANCELLED'" in text
+
+
+def test_runbook_matches_the_self_hosted_db_reality() -> None:
+    text = (ROOT / "docs" / "ops" / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert "DB — managed Supabase" not in text
+    # Retention numbers rot: the runbook must point at the code instead of hardcoding them.
+    assert "KEEP_DUMPS`=5" not in text and "last 5, `KEEP_DUMPS`" not in text
+    assert "scripts/_deploy_lib.sh" in text
+    # Losing managed PITR is the single most important operational consequence of the migration.
+    assert "no managed point-in-time recovery" in text
+
+
+def test_cutover_runs_an_automatic_post_switch_smoke() -> None:
+    text = (ROOT / "scripts" / "migrate_from_supabase.sh").read_text(encoding="utf-8")
+    cutover = text.split("cutover() {", 1)[1]
+    assert "wait_healthy" in cutover
+    # "containers are healthy" says nothing about a half-migrated DB: self-check right after the
+    # riskiest step, with the rollback command in the failure message.
+    assert "verify_local" in cutover
+    assert ".env.bak-" in cutover and "rollback.sh" in cutover
+    # The app_user password must never reach argv (`ps aux` / pg_stat_activity).
+    assert "psql -q" in text and "-c \"ALTER ROLE app_user" not in text
+
+
+def test_db_health_check_script_exists_and_is_wired() -> None:
+    script = ROOT / "scripts" / "db_health_check.sh"
+    assert script.is_file() and os.access(script, os.X_OK)
+    text = script.read_text(encoding="utf-8")
+    # Disk / RAM / DB growth, and above all the age of the last dump: a silently broken backup is
+    # worse than a full disk. Reuses the product SMTP path, with an anti-spam cooldown.
+    for marker in ("df -P", "MemAvailable", "pg_database_size", "child_chunks",
+                   "BACKUP_AGE_H_MAX", "ALERT_COOLDOWN_H", "rag_core.notifications.email"):
+        assert marker in text, marker
+
+
+def test_deploy_workflow_ships_cron_scripts_to_the_vps() -> None:
+    # Backup and DB-health run from cron ON the VPS: if the deploy does not sync them, prod keeps
+    # executing a stale copy forever and the fix never arrives where it matters.
+    text = _deploy_workflow()
+    for name in ("scripts/db_backup.sh", "scripts/db_health_check.sh"):
+        assert name in text, name

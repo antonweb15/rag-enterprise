@@ -35,7 +35,9 @@ prepare() {
     -e POSTGRES_DSN="postgresql+psycopg://postgres:${PGPASS}@postgres-pgvector:5432/postgres" \
     "$CLOUD_IMAGE" true
   log "phase0: app_user password"
-  lpsql -c "ALTER ROLE app_user WITH LOGIN NOBYPASSRLS PASSWORD '${APP_PASS//\'/\'\'}';"
+  # Fed through stdin, NOT `-c`: anything in argv is visible in `ps aux` on the host (and in
+  # pg_stat_activity / the server log under log_statement=all), so the password would leak.
+  printf "ALTER ROLE app_user WITH LOGIN NOBYPASSRLS PASSWORD '%s';\n" "${APP_PASS//\'/\'\'}" | lpsql -q
   rls_smoke
 }
 
@@ -84,6 +86,12 @@ snapshot() {
 verify() {
   log "verify: row counts"
   diff <(counts remote) <(counts local) && log "counts match" || die "row counts differ (remote < > local)"
+  verify_local
+}
+
+# The part of verify() that needs only the LOCAL DB. Split out so cutover can self-check even when
+# the Supabase source is already shut down (`counts remote` would then fail for a bogus reason).
+verify_local() {
   lpsql -tAc "SELECT count(*) FILTER (WHERE embedding IS NULL), count(*) FILTER (WHERE sparse_vector IS NULL), count(*) FROM child_chunks" \
     | { IFS='|' read -r ne ns tot; log "child_chunks: total=$tot null_embedding=$ne null_sparse=$ns"; }
   lpsql -tAc "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexdef ILIKE '%USING hnsw%'" | xargs -I{} sh -c 'echo "hnsw indexes: {}"; [ {} -gt 0 ]' || die "no HNSW indexes"
@@ -103,10 +111,16 @@ cutover() {
     "$PGPASS" "$APP_PASS" >> .env
   compose_up "$CLOUD_IMAGE"
   wait_healthy
-  log "phase2: done - check admin login, SSE status, upload, playground (runbook §2)"
+  # Cutover is the riskiest step, so do not stop at "containers are healthy": a healthy stack on a
+  # half-migrated DB looks fine until the first user query. Local-only checks on purpose (the
+  # source may already be off). The die message carries the rollback command - the operator is
+  # under stress at this exact moment.
+  log "phase2: post-cutover smoke"
+  verify_local || die "post-cutover verify FAILED - roll back: cp .env.bak-<ts> .env && ./scripts/rollback.sh"
+  log "phase2: done - smoke passed; still check admin login, SSE status, upload, playground (runbook §2)"
 }
 
 case "${1:-}" in
-  prepare|snapshot|verify|cutover|rls_smoke) "$1" ;;
-  *) echo "usage: $0 <prepare|snapshot|verify|cutover>" >&2; exit 2 ;;
+  prepare|snapshot|verify|verify_local|cutover|rls_smoke) "$1" ;;
+  *) echo "usage: $0 <prepare|snapshot|verify|verify_local|cutover|rls_smoke>" >&2; exit 2 ;;
 esac

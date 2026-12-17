@@ -72,6 +72,10 @@ services:
       - -c
       - max_connections=${PG_MAX_CONNECTIONS:-100}
     shm_size: 1g
+    # Bound the DB so a heavy indexing run cannot starve admin/widget on a 4-core VPS.
+    # CPU first: a mem_limit on Postgres is risky (OOM-killing the DB is worse than swapping),
+    # so if you add one keep it well above shared_buffers + work_mem x max_connections.
+    cpus: ${PG_CPUS:-2.0}
     expose:
       - "5432"
     volumes:
@@ -118,7 +122,7 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  # Durable Taskiq+Postgres(Supabase) worker: parse/chunk/embed/index uploaded documents.
+  # Durable Taskiq+Postgres (local pgvector) worker: parse/chunk/embed/index uploaded documents.
   # Needs the ML extras (present in Dockerfile.cloud). bge-m3 (~2 GB) is cached on a volume.
   ingestion-worker:
     <<: *cloud-image
@@ -129,6 +133,13 @@ services:
     # whole host (Caddy/widget/admin share it). bge-m3 (~2 GB) + Docling need headroom; tune to
     # the VPS via INGEST_WORKER_MEM_LIMIT (raise it for very large PDFs, or split them into parts).
     mem_limit: ${INGEST_WORKER_MEM_LIMIT:-4g}
+    # ... and its CPU, so a heavy indexing run cannot starve Postgres/admin/widget on a 4-core VPS.
+    # The thread caps matter as much as the quota: torch sizes its pools by the HOST core count and
+    # would thrash against the cgroup quota otherwise.
+    cpus: ${INGEST_WORKER_CPUS:-1.5}
+    environment:
+      OMP_NUM_THREADS: ${INGEST_WORKER_THREADS:-2}
+      TORCH_NUM_THREADS: ${INGEST_WORKER_THREADS:-2}
     # The Taskiq worker exposes no HTTP port; the image HEALTHCHECK (widget :8002) does not apply,
     # so disable it to avoid a spurious "unhealthy" status.
     healthcheck:
@@ -169,10 +180,12 @@ volumes:
   caddy_data:
   caddy_config:
 
-# The managed Supabase direct DSN (db.<ref>.supabase.co) resolves to IPv6 ONLY, so the default
-# Docker bridge must be IPv6-enabled for containers to reach it (the daemon also needs
-# "ipv6": true + "ip6tables": true + a fixed-cidr-v6 ULA for NAT masquerading to the host's
-# global IPv6). Without this the migrate/pg_dump step fails with "Network is unreachable".
+# TODO(next-window): drop `enable_ipv6` entirely. It was needed only while the DB was the managed
+# Supabase direct DSN (IPv6-ONLY); every DSN now points at postgres-pgvector:5432 on this bridge,
+# so nothing in the stack needs outbound IPv6 any more. Removing the key RECREATES the network,
+# i.e. a short downtime (`docker compose -f docker-compose.prod.yml down && up -d`), so do it in a
+# maintenance window - and revert the host daemon.json ipv6/ip6tables/fixed-cidr-v6 bits with it
+# (see docs/ops/ROLLBACK_DEPLOY.md).
 networks:
   default:
     enable_ipv6: true

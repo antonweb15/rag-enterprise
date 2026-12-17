@@ -6,8 +6,9 @@ the step-by-step rollback with real commands in `ops/private/ROLLBACK.md` (both 
 ## 1. Environment
 - VPS, project in `/opt/rag`, stack `docker-compose.prod.yml`. Secrets only in the server-side `/opt/rag/.env`.
 - Services: `migrate` (Alembic, one-shot), `widget-api`, `admin-api`, `ingestion-worker`, `caddy` (single entry point, on-demand TLS).
-- Volumes: `backups`, `hfcache` (model cache), `caddy_data`, `caddy_config`.
-- DB — managed Supabase (PostgreSQL + pgvector), files — Cloudflare R2, tracing — Langfuse, email — Brevo (SMTP).
+- Volumes: `pgdata` (database), `backups`, `hfcache` (model cache), `caddy_data`, `caddy_config`.
+- DB — self-hosted `postgres-pgvector` (PostgreSQL 17 + pgvector) in the same compose stack, volume `pgdata`,
+  internal network only. Files — Cloudflare R2, tracing — Langfuse, email — Brevo (SMTP).
 - Tenant `<slug>` addresses: widget `https://<slug>.<domain>`, admin `https://<slug>-admin.<domain>`,
   health — `/healthz` on both. Snippet: `<script src="https://<slug>.<domain>/widget/v1.js" async></script>`.
 - Chat page modes: `disabled` / `public` / `private` (magic-link login via Brevo).
@@ -23,7 +24,8 @@ Automatic: push to main → CI → workflow `Deploy Cloud` (`.github/workflows/d
 1. refuses to deploy `latest` / `cloud-latest`;
 2. disk guard: if free space < `MIN_FREE_GB` (default 5) it prunes unused docker images/build cache; still low → abort, nothing changed;
 3. `docker compose pull` **before** touching containers; pull failure → abort, nothing changed;
-4. dumps the DB to `backups/deploy/pre-cloud-<sha>.sql.gz` (last `KEEP_DUMPS`=5 kept);
+4. dumps the DB to `backups/deploy/pre-cloud-<sha>.sql.gz` (last `KEEP_DUMPS` kept — for the default see
+   `KEEP_DUMPS` in `scripts/_deploy_lib.sh`, do not hardcode the number here);
 5. remembers the current image in `.deploy/previous`;
 6. `docker compose up -d`, recreates `caddy`;
 7. waits up to 120 s (`HEALTH_TIMEOUT`) for all services to be `running` and `healthy`;
@@ -76,8 +78,24 @@ on the new schema and `rollback.sh` without `--with-db` is enough.
 | Admin shows old UI after deploy | `index.html` is served `no-cache`, assets are hashed/immutable — hard-reload once. |
 
 ## 6. Backups
-- Pre-deploy dumps: `/opt/rag/backups/deploy/*.sql.gz` (last 5, `KEEP_DUMPS`) — created by `deploy.sh`.
+- Pre-deploy dumps: `/opt/rag/backups/deploy/*.sql.gz` — created by `deploy.sh`; retention = `KEEP_DUMPS`
+  (default in `scripts/_deploy_lib.sh`; daily dumps use `DAILY_KEEP` in `scripts/db_backup.sh`).
 - Scheduled application backups: volume `backups` (`/app/backups` in containers).
 - Manual restore: `./scripts/rollback.sh --with-db` (for the current deploy) or
   `gunzip -c <dump>.sql.gz | psql "<POSTGRES_DSN without +psycopg>"`.
-- Supabase additionally keeps its own point-in-time backups (project dashboard).
+- **WARNING: there is no managed point-in-time recovery any more.** Since the move off Supabase the ONLY
+  backups are the ones we make ourselves: `scripts/deploy.sh` pre-deploy dumps and `scripts/db_backup.sh`
+  (local + Cloudflare R2 copy). If `db_backup.sh` silently stops running, the data is unprotected —
+  `scripts/db_health_check.sh` therefore alerts on the age of the last successful dump.
+
+## 7. Monitoring the self-hosted DB
+Managed Supabase watched disk/memory/backups for us; now two cron jobs on the VPS do it:
+```cron
+15 3 * * *    cd /opt/rag && ./scripts/db_backup.sh      >> backups/daily/cron.log 2>&1
+*/15 * * * *  cd /opt/rag && ./scripts/db_health_check.sh >> .deploy/db_health.log 2>&1
+```
+`db_health_check.sh` alerts by email (same SMTP relay, `DEPLOY_NOTIFY_TO`) on: `pgdata` disk usage
+> `DISK_PCT_MAX` (80%), available RAM < `RAM_FREE_PCT_MIN` (10%), database size > `DB_SIZE_GB_MAX`
+(20 GB), newest daily dump older than `BACKUP_AGE_H_MAX` (30 h), or Postgres not answering.
+At most one email per `ALERT_COOLDOWN_H` (6 h) — stamp `.deploy/db_health.alerted`, cleared on
+recovery. Exit code 1 = at least one problem found.

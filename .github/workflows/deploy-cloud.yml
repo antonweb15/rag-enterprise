@@ -133,7 +133,9 @@ jobs:
           # NOTE: drone-scp expects a COMMA-SEPARATED list here. A YAML `|` block (newline-separated)
           # makes it tar a single bogus path -> "tar: empty archive" / the step fails in ~45s and the
           # SSH deploy below never runs. Keep these comma-separated on one line.
-          source: "docker-compose.prod.yml,Caddyfile,apps/landing,scripts/deploy.sh,scripts/rollback.sh,scripts/_deploy_lib.sh"
+          # db_backup.sh / db_health_check.sh run from cron on the VPS - ship them too, otherwise
+          # the scheduled backup and the DB monitoring keep running a stale copy forever.
+          source: "docker-compose.prod.yml,Caddyfile,apps/landing,scripts/deploy.sh,scripts/rollback.sh,scripts/_deploy_lib.sh,scripts/db_backup.sh,scripts/db_health_check.sh"
           target: /opt/rag
           overwrite: true
 
@@ -158,7 +160,7 @@ jobs:
             # runs the immutable cloud-<sha> image, not the floating cloud-latest.
             # scripts/deploy.sh: pre-deploy DB dump, pull & up -d, health wait, and automatic
             # rollback to .deploy/previous on failure (docs/ops/RUNBOOK.md).
-            chmod +x scripts/deploy.sh scripts/rollback.sh
+            chmod +x scripts/deploy.sh scripts/rollback.sh scripts/db_backup.sh scripts/db_health_check.sh
             ./scripts/deploy.sh "${{ steps.img.outputs.sha }}"
 
   # Email the deploy outcome through the SAME Brevo SMTP relay the product uses
@@ -174,9 +176,26 @@ jobs:
     if: ${{ always() && needs.build-and-deploy.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
+      # Fail LOUDLY when the notification channel itself is not configured: without this the send
+      # step below just no-ops (empty `to:`) and `continue-on-error` swallows it, so nobody ever
+      # learns that deploy alerts stopped working. No `continue-on-error` here on purpose.
+      - name: Assert notify config
+        run: |
+          missing=""
+          [ -n "${{ secrets.DEPLOY_NOTIFY_TO }}" ] || missing="$missing DEPLOY_NOTIFY_TO"
+          [ -n "${{ secrets.SMTP_HOST }}" ] || missing="$missing SMTP_HOST"
+          [ -n "${{ secrets.SMTP_USER }}" ] || missing="$missing SMTP_USER"
+          [ -n "${{ secrets.SMTP_PASSWORD }}" ] || missing="$missing SMTP_PASSWORD"
+          [ -n "${{ secrets.SMTP_FROM }}" ] || missing="$missing SMTP_FROM"
+          if [ -n "$missing" ]; then
+            echo "::error::deploy notifications are not configured, missing secrets:$missing"
+            exit 1
+          fi
       - name: Send deploy status email
         continue-on-error: true
-        uses: dawidd6/action-send-mail@v3
+        # Pinned to a full commit SHA (a mutable tag like v3 can be re-pointed at malicious code
+        # by a compromised maintainer account - supply-chain hardening).
+        uses: dawidd6/action-send-mail@4226df7daafa6fc901a43789c49bf7ab309066e7  # v3.11.0
         with:
           server_address: ${{ secrets.SMTP_HOST }}
           server_port: 587
@@ -185,7 +204,9 @@ jobs:
           password: ${{ secrets.SMTP_PASSWORD }}
           from: Confessa <${{ secrets.SMTP_FROM }}>
           to: ${{ secrets.DEPLOY_NOTIFY_TO }}
-          subject: "[Confessa] Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || 'FAILED' }} - ${{ github.event.workflow_run.head_sha }}"
+          # `cancelled` must NOT read as FAILED: with concurrency.cancel-in-progress two pushes in a
+          # row routinely cancel the first run, and a stream of false "FAILED" devalues the alert.
+          subject: "[Confessa] Deploy ${{ needs.build-and-deploy.result == 'success' && 'SUCCESS' || (needs.build-and-deploy.result == 'cancelled' && 'CANCELLED' || 'FAILED') }} - ${{ github.event.workflow_run.head_sha }}"
           body: |
             Status : ${{ needs.build-and-deploy.result }}
             Commit : ${{ github.event.workflow_run.head_sha }}
