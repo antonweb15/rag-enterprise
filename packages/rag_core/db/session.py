@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from sqlalchemy import create_engine, event, text
@@ -26,6 +27,14 @@ from sqlalchemy.orm import Session, SessionTransaction, sessionmaker
 
 # Canonical session factory type alias used across ingestion, retrieval and generation
 SessionFactory = Callable[[], Session]
+
+# Per-request tenant/access-level context, carried from the transport layer into the DB
+# sessions the retrieval/generation stack creates internally. Under the app_user role
+# (NOBYPASSRLS) the RLS policies read app.current_tenant_id / app.user_access_level and
+# fail-closed to 0 rows when unset (storage_schema.md §4.0); ContextVars propagate through
+# the asyncio.to_thread worker threads those synchronous ORM sessions run on.
+CURRENT_TENANT_ID: ContextVar[Any | None] = ContextVar("rag_current_tenant_id", default=None)
+CURRENT_ACCESS_LEVEL: ContextVar[int | None] = ContextVar("rag_current_access_level", default=None)
 
 
 def build_session_factory(postgres_dsn: str) -> sessionmaker[Session]:
@@ -87,6 +96,28 @@ def register_tenant_guc_listener(session_factory: type[Session] | Any) -> None:
             session.info.get(_INFO_TENANT_KEY),
             session.info.get(_INFO_ACCESS_LEVEL_KEY),
         )
+
+
+def build_rls_session_factory(postgres_dsn: str) -> SessionFactory:
+    """Builds a session factory that stamps the current tenant/access level from
+    ``CURRENT_TENANT_ID`` / ``CURRENT_ACCESS_LEVEL`` onto every session and applies the
+    RLS GUCs on each transaction (storage_schema.md §4.0).
+
+    Use this for the user-query contour (retrieval/generation). Unlike the plain
+    ``build_session_factory``, sessions from this factory carry the tenant identity set
+    per-request by the transport layer, so the ``tenant_isolation_*`` RLS policies return
+    the tenant's rows instead of fail-closing to an empty set.
+    """
+    base_factory = build_session_factory(postgres_dsn)
+    register_tenant_guc_listener(base_factory)
+
+    def session_factory() -> Session:
+        session = base_factory()
+        session.info[_INFO_TENANT_KEY] = CURRENT_TENANT_ID.get()
+        session.info[_INFO_ACCESS_LEVEL_KEY] = CURRENT_ACCESS_LEVEL.get()
+        return session
+
+    return session_factory
 
 
 @contextmanager

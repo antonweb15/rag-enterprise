@@ -48,7 +48,12 @@ from rag_core.contracts.models import (
     WidgetBranding,
 )
 from rag_core.contracts.settings import Settings
-from rag_core.db.session import build_session_factory
+from rag_core.db.session import (
+    CURRENT_ACCESS_LEVEL,
+    CURRENT_TENANT_ID,
+    build_rls_session_factory,
+    build_session_factory,
+)
 from rag_core.generation.pipeline import GenerationPipeline, build_generation_pipeline
 from rag_core.ingestion.embedder import BgeM3Embedder
 from rag_core.notifications.email import EmailDeliveryError, send_email
@@ -572,12 +577,20 @@ class WidgetAPIApp:
 
         try:
             if self.pipeline is not None:
-                # Use GenerationPipeline
-                rag_resp = await self.pipeline.generate_response(
-                    user=user_ctx,
-                    query=query_text,
-                    session_id=session_id,
-                )
+                # Use GenerationPipeline. Stamp the RLS tenant/access-level context so the
+                # DB sessions the retrieval stack creates internally pass the
+                # tenant_isolation_* RLS policies (storage_schema.md §4.0).
+                CURRENT_TENANT_ID.set(user_ctx.tenant_id)
+                CURRENT_ACCESS_LEVEL.set(int(user_ctx.access_level))
+                try:
+                    rag_resp = await self.pipeline.generate_response(
+                        user=user_ctx,
+                        query=query_text,
+                        session_id=session_id,
+                    )
+                finally:
+                    CURRENT_TENANT_ID.set(None)
+                    CURRENT_ACCESS_LEVEL.set(None)
 
                 async def token_generator() -> Any:
                     for token_word in rag_resp.answer.split(" "):
@@ -956,7 +969,7 @@ def _build_widget_generation_pipeline(settings: Settings) -> GenerationPipeline:
     connection and downloads no model.
     """
     retrieval_dsn = settings.postgres_app_dsn or settings.postgres_dsn
-    session_factory = build_session_factory(retrieval_dsn)
+    session_factory = build_rls_session_factory(retrieval_dsn)
     embedder = BgeM3Embedder(
         model_name=settings.embedding_model, batch_size=settings.embedding_batch_size
     )

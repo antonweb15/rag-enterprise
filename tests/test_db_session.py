@@ -13,9 +13,12 @@ from typing import Any, cast
 from sqlalchemy.engine import Connection
 
 from rag_core.db.session import (
+    CURRENT_ACCESS_LEVEL,
+    CURRENT_TENANT_ID,
     TENANT_GUC,
     USER_ACCESS_LEVEL_GUC,
     apply_tenant_guc,
+    build_rls_session_factory,
 )
 
 
@@ -64,3 +67,24 @@ def test_access_level_zero_is_distinct_from_missing() -> None:
     apply_tenant_guc(_conn(conn), uuid.uuid4(), 0)
 
     assert conn.calls[1] == (USER_ACCESS_LEVEL_GUC, "0")
+
+
+def test_build_rls_session_factory_stamps_contextvars() -> None:
+    """Sessions from build_rls_session_factory carry the current tenant/level so the
+    after_begin RLS hook can SET LOCAL the isolation GUCs (storage_schema.md §4.0).
+
+    Guards the retrieval contour against regressing to an un-stamped factory, which makes
+    the tenant_isolation_* policies fail-closed to 0 rows (a "no info" symptom).
+    """
+    tid = uuid.uuid4()
+    factory = build_rls_session_factory("postgresql://u:p@localhost:5432/db")
+
+    tid_token = CURRENT_TENANT_ID.set(tid)
+    level_token = CURRENT_ACCESS_LEVEL.set(2)
+    try:
+        session = factory()
+        assert session.info["tenant_id"] == tid
+        assert session.info["user_access_level"] == 2
+    finally:
+        CURRENT_TENANT_ID.reset(tid_token)
+        CURRENT_ACCESS_LEVEL.reset(level_token)
