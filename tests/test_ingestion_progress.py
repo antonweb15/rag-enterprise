@@ -25,6 +25,8 @@ def test_humanize_error_maps_known_failures() -> None:
     assert err["stage"] == "embedding"
     assert "ConnectionError" in err["detail"]
     assert humanize_error(RuntimeError("boom"), "parsing")["code"] == "unknown"
+    timed_out = humanize_error(TimeoutError("parse timed out after 3600s"), "parsing")
+    assert timed_out["code"] == "parse_timeout"
 
 
 def test_with_stall_flags_stuck_documents() -> None:
@@ -34,3 +36,15 @@ def test_with_stall_flags_stuck_documents() -> None:
     fresh = with_stall(advance(None, "parsing"), "processing", None)
     assert fresh is not None and "stall" not in fresh
     assert with_stall(None, "indexed", old) is None
+
+
+def test_with_stall_thresholds_are_stage_aware() -> None:
+    """A long Docling parse is not a stalled worker; fast stages stay strict."""
+    old = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
+    parsing = with_stall({"stage": "parsing", "stage_started_at": old}, "processing", None)
+    assert parsing is not None and "stall" not in parsing
+    saving = with_stall({"stage": "saving", "stage_started_at": old}, "processing", None)
+    assert saving is not None and "stall" in saving
+    very_old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    stuck = with_stall({"stage": "parsing", "stage_started_at": very_old}, "processing", None)
+    assert stuck is not None and "stall" in stuck

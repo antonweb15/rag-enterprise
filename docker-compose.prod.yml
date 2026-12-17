@@ -136,10 +136,14 @@ services:
     # ... and its CPU, so a heavy indexing run cannot starve Postgres/admin/widget on a 4-core VPS.
     # The thread caps matter as much as the quota: torch sizes its pools by the HOST core count and
     # would thrash against the cgroup quota otherwise.
-    cpus: ${INGEST_WORKER_CPUS:-1.5}
+    cpus: ${INGEST_WORKER_CPUS:-3}
     environment:
-      OMP_NUM_THREADS: ${INGEST_WORKER_THREADS:-2}
-      TORCH_NUM_THREADS: ${INGEST_WORKER_THREADS:-2}
+      OMP_NUM_THREADS: ${INGEST_WORKER_THREADS:-3}
+      TORCH_NUM_THREADS: ${INGEST_WORKER_THREADS:-3}
+      # Docling's slowest stages. OCR is only needed for scans (a PDF with a text layer is read
+      # by pypdf in milliseconds); table structure (TableFormer) costs seconds per page.
+      INGEST_PDF_OCR: ${INGEST_PDF_OCR:-0}
+      INGEST_PDF_TABLES: ${INGEST_PDF_TABLES:-0}
     # The Taskiq worker exposes no HTTP port; the image HEALTHCHECK (widget :8002) does not apply,
     # so disable it to avoid a spurious "unhealthy" status.
     healthcheck:

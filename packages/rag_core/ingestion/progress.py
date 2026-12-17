@@ -23,6 +23,17 @@ STAGES: tuple[str, ...] = (
 QUEUE_STALL_SECONDS = 120
 PROCESSING_STALL_SECONDS = 600
 
+# A blanket 10-minute threshold is wrong for ``parsing``: a scanned or image-heavy PDF legitimately
+# takes much longer, and the worker only writes a progress row between stages (plus a heartbeat).
+# Fast stages stay strict so a really dead worker is still reported quickly.
+STAGE_STALL_SECONDS: dict[str, int] = {
+    "downloading": 300,
+    "parsing": 3600,
+    "chunking": 300,
+    "embedding": 900,
+    "saving": 300,
+}
+
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat()
@@ -80,6 +91,12 @@ _RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
         "layout. Try a smaller file or re-export it to PDF/text first.",
     ),
     (
+        ("parse timed out", "parse_timeout"),
+        "parse_timeout",
+        "Reading the file took too long and was stopped. Try a smaller file, "
+        "or export it to PDF with a text layer.",
+    ),
+    (
         ("memory", "oom", "killed"),
         "out_of_memory",
         "Not enough memory to process the file. Try splitting it into parts.",
@@ -132,6 +149,13 @@ def with_stall(progress: object, status: str, updated_at: datetime | None) -> di
     age = (datetime.now(UTC) - since).total_seconds()
     if status == "pending" and age > QUEUE_STALL_SECONDS:
         p["stall"] = "The worker has not picked up the file - it may be stopped. Click 'Retry'."
-    elif status == "processing" and age > PROCESSING_STALL_SECONDS:
-        p["stall"] = "Processing was interrupted (no updates for over 10 minutes). Click 'Retry'."
+    elif status == "processing":
+        stage = p.get("stage")
+        limit = STAGE_STALL_SECONDS.get(str(stage), PROCESSING_STALL_SECONDS)
+        if age > limit:
+            p["stall"] = (
+                f"Still working on this file ({int(age // 60)} min with no updates). "
+                "Large or scanned documents can take a while - you can wait, "
+                "or click 'Retry' to start over."
+            )
     return p or None

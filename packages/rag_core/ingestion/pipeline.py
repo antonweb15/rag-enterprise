@@ -179,6 +179,8 @@ class IngestionPipeline:
         dedup_children: bool = True,
         default_source_type: str = "s3",
         default_language: str = "ru",
+        parse_timeout: float = 3600.0,
+        heartbeat_seconds: int = 60,
     ) -> None:
         self._storage = storage
         self._embedder = embedder
@@ -195,6 +197,10 @@ class IngestionPipeline:
         # provider), so a local-FS ingest is not mislabelled source_type="s3".
         self._default_source_type = default_source_type
         self._default_language = default_language
+        # A hard bound on the parse stage: a genuinely hung conversion fails with a clear error
+        # instead of occupying the worker forever.
+        self._parse_timeout = parse_timeout
+        self._heartbeat_seconds = heartbeat_seconds
 
     async def process_document(
         self,
@@ -240,6 +246,22 @@ class IngestionPipeline:
             await self._repository.mark_failed(claimed_id, str(exc) or type(exc).__name__, error)
             raise
 
+    async def _with_heartbeat(self, document_id: UUID, stage: str, awaitable: Awaitable[_T]) -> _T:
+        """Awaits ``awaitable`` while periodically refreshing the stage timestamp."""
+
+        async def beat() -> None:
+            elapsed = 0
+            while True:
+                await asyncio.sleep(self._heartbeat_seconds)
+                elapsed += self._heartbeat_seconds
+                await self._set_stage(document_id, stage, elapsed_sec=elapsed)
+
+        heartbeat = asyncio.create_task(beat())
+        try:
+            return await awaitable
+        finally:
+            heartbeat.cancel()
+
     async def _set_stage(self, document_id: UUID, stage: str, **extra: Any) -> None:
         self._stage = stage
         try:
@@ -256,9 +278,22 @@ class IngestionPipeline:
         await self._set_stage(document.id, "downloading")
         data = await self._storage.get(tenant_id, storage_ref)
 
-        # 3. Parse -> split.
+        # 3. Parse -> split. Parsing (Docling) is CPU-bound and can run for minutes, so it goes to
+        #    a worker thread: the event loop stays free for other tasks, broker acks and health
+        #    probes. A heartbeat refreshes the progress row so the admin UI does not report a
+        #    false "processing was interrupted".
         await self._set_stage(document.id, "parsing", size_bytes=len(data))
-        parsed = self._parser.parse(storage_ref, data)
+        try:
+            parsed = await self._with_heartbeat(
+                document.id,
+                "parsing",
+                asyncio.wait_for(
+                    asyncio.to_thread(self._parser.parse, storage_ref, data),
+                    timeout=self._parse_timeout,
+                ),
+            )
+        except TimeoutError as exc:
+            raise TimeoutError(f"parse timed out after {self._parse_timeout:.0f}s") from exc
         await self._set_stage(document.id, "chunking")
         parent_drafts = self._splitter.split(parsed.text)
 

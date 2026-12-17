@@ -29,11 +29,29 @@ SUPPORTED_EXTENSIONS = PLAIN_TEXT_EXTENSIONS | DOCLING_EXTENSIONS
 MAX_PDF_PAGE_POINTS = 20_000.0  # longest side, in PDF points (1/72 inch)
 MAX_PDF_PAGE_PIXELS = 60_000_000  # width*height at 72dpi (a proxy for the raster memory)
 
+# A "digital" PDF already carries a text layer: extracting it with pypdf takes milliseconds,
+# while Docling would rasterize + OCR every page for minutes. Below this density (characters per
+# page) the text layer is considered unusable (a scan) and Docling is used instead.
+PDF_TEXT_LAYER_MIN_CHARS_PER_PAGE = 200
+
+# Docling tuning: OCR and table structure are the two slowest stages (EasyOCR + TableFormer on
+# CPU); they stay off unless explicitly enabled via the environment.
+DOCLING_IMAGES_SCALE = 1.0  # Docling's default 2.0 rasterizes 4x more pixels per page
+
 # Oversized pages (long "banner" price lists, posters, CAD exports) are sliced into A4-sized tiles
 # before Docling sees them, so the document is indexed instead of rejected.
 PDF_TILE_POINTS = 842.0  # A4 long side in points
 PDF_TILE_OVERLAP_POINTS = 24.0  # tiles overlap slightly so a row of text is never cut in half
 MAX_PDF_SPLIT_TILES = 600  # a sanity cap: beyond this the document is not worth indexing
+
+
+def _env_flag(name: str, *, default: bool = False) -> bool:
+    import os
+
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 class PageTooLargeError(ValueError):
@@ -224,6 +242,27 @@ def split_large_pdf_pages(data: bytes) -> bytes | None:
         return None
 
 
+def _pdf_text_layer(data: bytes) -> tuple[str, int, int] | None:
+    """Extracts the embedded text layer of a PDF: ``(text, page_count, chars)`` or ``None``."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:  # pragma: no cover - exercised only without the ingestion extra
+        return None
+    try:
+        reader = PdfReader(BytesIO(data))
+        pages = reader.pages
+        parts: list[str] = []
+        for page in pages:
+            try:
+                parts.append(page.extract_text() or "")
+            except Exception:
+                parts.append("")
+    except Exception:
+        return None
+    text = "\n\n".join(part.strip() for part in parts if part.strip())
+    return text, len(pages), len(text)
+
+
 @dataclass
 class ParsedDocument:
     """The result of parsing a raw file: extracted text plus structural metadata."""
@@ -268,12 +307,39 @@ class DocumentParser:
     def _parse_with_docling(self, filename: str, data: bytes, ext: str) -> ParsedDocument:
         metadata: dict[str, Any] = {"filename": filename, "extension": ext, "parser": "docling"}
         if ext == ".pdf":
+            fast = self._parse_pdf_text_layer(filename, data)
+            if fast is not None:
+                return fast
             data, was_split = self._prepare_pdf(data)
             if was_split:
                 metadata["pdf_pages_split"] = True
         converter = self._resolve_converter()
         text = self._convert(converter, filename, data)
         return ParsedDocument(text=text, metadata=metadata)
+
+    @staticmethod
+    def _parse_pdf_text_layer(filename: str, data: bytes) -> ParsedDocument | None:
+        """Fast path for digital PDFs: returns the embedded text layer, or ``None`` for scans.
+
+        Docling renders and OCRs every page, which costs minutes per document on CPU. Most
+        uploads are exported (not scanned) PDFs that already contain the full text, so pypdf
+        extraction gives the same content in milliseconds.
+        """
+        extracted = _pdf_text_layer(data)
+        if extracted is None:
+            return None
+        text, pages, chars = extracted
+        if pages <= 0 or chars < PDF_TEXT_LAYER_MIN_CHARS_PER_PAGE * pages:
+            return None
+        return ParsedDocument(
+            text=text,
+            metadata={
+                "filename": filename,
+                "extension": ".pdf",
+                "parser": "pdf_text_layer",
+                "pdf_pages": pages,
+            },
+        )
 
     @staticmethod
     def _prepare_pdf(data: bytes) -> tuple[bytes, bool]:
@@ -306,14 +372,40 @@ class DocumentParser:
         if self._converter is not None:
             return self._converter
         try:
-            from docling.document_converter import DocumentConverter
+            from docling.datamodel.base_models import InputFormat
+            from docling.document_converter import DocumentConverter, PdfFormatOption
         except ImportError as exc:  # pragma: no cover - exercised only without the heavy dep
             raise RuntimeError(
                 "docling is not installed; install it or inject a docling_converter "
                 "(pip install docling)"
             ) from exc
-        self._converter = DocumentConverter()
+        self._converter = DocumentConverter(
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=self._pdf_options())}
+        )
         return self._converter
+
+    @staticmethod
+    def _pdf_options() -> Any:
+        """Docling defaults (OCR + table structure + 2x rasterization) cost minutes per page on
+        CPU; only what is actually needed is enabled, and the thread pool is matched to the
+        worker's CPU quota (``OMP_NUM_THREADS``) instead of the host core count."""
+        import os
+
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+
+        options = PdfPipelineOptions()
+        options.do_ocr = _env_flag("INGEST_PDF_OCR", default=False)
+        options.do_table_structure = _env_flag("INGEST_PDF_TABLES", default=False)
+        options.images_scale = DOCLING_IMAGES_SCALE
+        options.generate_page_images = False
+        try:
+            from docling.datamodel.pipeline_options import AcceleratorOptions
+
+            threads = int(os.getenv("OMP_NUM_THREADS", "2") or 2)
+            options.accelerator_options = AcceleratorOptions(num_threads=max(threads, 1))
+        except Exception:  # pragma: no cover - depends on the installed docling version
+            pass
+        return options
 
     @staticmethod
     def _convert(converter: object, filename: str, data: bytes) -> str:

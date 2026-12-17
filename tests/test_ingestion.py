@@ -247,6 +247,38 @@ def test_split_large_pdf_pages_keeps_normal_pdfs_single_page() -> None:
     assert len(PdfReader(BytesIO(split)).pages) == 1
 
 
+def test_parser_reads_digital_pdf_without_docling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A PDF with a text layer is read by pypdf in milliseconds; Docling is never invoked."""
+    text = "lorem ipsum dolor sit amet " * 20
+    monkeypatch.setattr(
+        "rag_core.ingestion.parser._pdf_text_layer",
+        lambda data: (text, 1, len(text)),
+    )
+    converter = _FakeDoclingConverter()
+    parser = DocumentParser(docling_converter=converter)
+
+    parsed = parser.parse("report.pdf", _long_pdf(width=595.0, height=842.0))
+
+    assert parsed.text == text
+    assert parsed.metadata["parser"] == "pdf_text_layer"
+    assert converter.converted == []
+
+
+def test_parser_falls_back_to_docling_for_scanned_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Too little text per page means a scan: Docling (with OCR) still has to run."""
+    monkeypatch.setattr(
+        "rag_core.ingestion.parser._pdf_text_layer",
+        lambda data: ("page 1", 1, 6),
+    )
+    converter = _FakeDoclingConverter()
+    parser = DocumentParser(docling_converter=converter)
+
+    parsed = parser.parse("scan.pdf", _long_pdf(width=595.0, height=842.0))
+
+    assert parsed.metadata["parser"] == "docling"
+    assert len(converter.converted) == 1
+
+
 def test_parser_splits_oversized_pdf_instead_of_failing() -> None:
     converter = _FakeDoclingConverter()
     parser = DocumentParser(docling_converter=converter)
