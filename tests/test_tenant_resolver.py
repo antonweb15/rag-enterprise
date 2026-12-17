@@ -229,4 +229,3 @@ def test_production_composition_root_wires_generation_pipeline() -> None:
     from services.api.widget_app import app
 
     assert isinstance(app.pipeline, GenerationPipeline)
-
