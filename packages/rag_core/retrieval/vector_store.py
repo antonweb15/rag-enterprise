@@ -308,7 +308,7 @@ class PgVectorStore(BaseVectorStore):
 
     @staticmethod
     def _candidate(
-        row: Row[tuple[UUID, UUID, UUID, str, float]],
+        row: Row[UUID, UUID, UUID, str, float],
         *,
         dense_rank: int | None = None,
         sparse_rank: int | None = None,

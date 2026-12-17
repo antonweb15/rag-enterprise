@@ -89,7 +89,9 @@ load = [
 ]
 dev = [
     "ruff>=0.6",
-    "mypy>=1.11",
+    # upper bound on purpose: a new mypy major lands in CI the day it is released and can turn
+    # main red without a code change (2.5.0 did, via SQLAlchemy's variadic Row generic)
+    "mypy>=2.4,<2.6",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     # The air-gapped admin CLI (`rag-admin`, services/admin_cli.py) builds its command tree with
