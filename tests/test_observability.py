@@ -360,6 +360,7 @@ async def test_langfuse_trace_sink_span_tree_contract() -> None:
     assert t_body["metadata"]["environment"] == "saas_cloud"
     assert t_body["metadata"]["channel"] == "web"
     assert t_body["metadata"]["access_level"] == 0
+    assert t_body["sessionId"] == "session_1"
 
     # Check 5 spans
     span_events = [e for e in batch if e["type"] in ("span-create", "generation-create")]

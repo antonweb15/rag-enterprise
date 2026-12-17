@@ -705,7 +705,7 @@ class TraceContext(CoreModel):
     environment: DeploymentMode = DeploymentMode.SAAS_CLOUD
     deployment_id: UUID | None = None  # for on_premise_box
     channel: ChannelType = ChannelType.WEB_WIDGET
-    session_id: UUID | None = None
+    session_id: UUID | str | None = None
     user_id: UUID | None = None
     access_level: AccessLevel = AccessLevel.PUBLIC
     license_id: UUID | None = None

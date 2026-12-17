@@ -113,13 +113,19 @@ class GenerationPipeline:
         if precomputed_search is not None:
             force_rag = True
         conv_id = session_id or uuid4()
-        effective_trace_ctx = trace_ctx or TraceContext(
-            tenant_id=user.tenant_id,
-            user_id=user.user_id,
-            access_level=user.access_level,
-            channel=user.channel,
-            environment=self._settings.deployment_mode,
-        )
+        if trace_ctx is None:
+            effective_trace_ctx = TraceContext(
+                tenant_id=user.tenant_id,
+                user_id=user.user_id,
+                access_level=user.access_level,
+                channel=user.channel,
+                environment=self._settings.deployment_mode,
+                session_id=conv_id,
+            )
+        elif trace_ctx.session_id is None:
+            effective_trace_ctx = trace_ctx.model_copy(update={"session_id": conv_id})
+        else:
+            effective_trace_ctx = trace_ctx
 
         trace_id = await self._trace_mgr.start_trace(
             effective_trace_ctx,
