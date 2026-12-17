@@ -67,13 +67,25 @@ pg_url() {
   echo "${dsn/+psycopg/}"
 }
 
+# Runs a shell snippet (with $PGURL set) next to the database. The self-hosted DB
+# (host postgres-pgvector) is reachable only on the compose network, so exec inside its
+# container; an external DSN (e.g. Supabase) is reached via a throwaway client container.
+pg_run() {
+  local url
+  url="$(pg_url)"
+  if [[ "$url" == *"@postgres-pgvector:"* || "$url" == *"@postgres-pgvector/"* ]]; then
+    compose exec -T -e PGURL="${url/@postgres-pgvector:/@127.0.0.1:}" postgres-pgvector sh -c "$1"
+  else
+    docker run --rm -i --network host -e PGURL="$url" "$PG_IMAGE" sh -c "$1"
+  fi
+}
+
 db_dump() {
   local name="$1" file
   mkdir -p "$DUMP_DIR"
   file="$DUMP_DIR/$name.sql.gz"
   log "db dump -> $file"
-  docker run --rm --network host -e PGURL="$(pg_url)" "$PG_IMAGE" \
-    sh -c 'pg_dump --no-owner --no-privileges --clean --if-exists "$PGURL"' | gzip > "$file"
+  pg_run 'pg_dump --no-owner --no-privileges --clean --if-exists "$PGURL"' | gzip > "$file"
   # keep the KEEP_DUMPS most recent deploy dumps
   ls -1t "$DUMP_DIR"/*.sql.gz 2>/dev/null | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f
 }
@@ -82,6 +94,5 @@ db_restore() {
   local file="$1"
   [[ -f "$file" ]] || die "dump not found: $file"
   log "db restore <- $file"
-  gunzip -c "$file" | docker run --rm -i --network host -e PGURL="$(pg_url)" "$PG_IMAGE" \
-    sh -c 'psql -v ON_ERROR_STOP=1 -q "$PGURL"'
+  gunzip -c "$file" | pg_run 'psql -v ON_ERROR_STOP=1 -q "$PGURL"'
 }

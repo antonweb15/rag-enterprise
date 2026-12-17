@@ -2,8 +2,9 @@
 # drafts/deepseek-criticism.md "final checklist" items 1/5/11/12.
 #
 # Differences from the local docker-compose.yml (which is a dev replica):
-#   - NO local postgres-pgvector: in the cloud the database is managed Supabase (POSTGRES_DSN /
-#     POSTGRES_APP_DSN in .env). Removing it fixes the "copy-paste from local compose" note (#6).
+#   - Self-hosted postgres-pgvector (pg17, same major as the former Supabase) on the same VPS,
+#     internal network only (no `ports:`). Migration runbook: docs/ops/SUPABASE_TO_LOCAL_PG.md.
+#     POSTGRES_DSN/POSTGRES_APP_DSN in .env point to postgres-pgvector:5432.
 #   - Image built from Dockerfile.cloud (readable core + ML extras), so ingestion-worker can
 #     parse/embed/rerank. One image, several commands.
 #   - ingestion-worker (Taskiq) and telegram-bot are part of the prod schema (#5).
@@ -44,6 +45,42 @@ services:
       BACKUP_DIR: /app/backups
     volumes:
       - backups:/app/backups
+    depends_on:
+      postgres-pgvector:
+        condition: service_healthy
+
+  # Self-hosted Postgres 17 + pgvector (replaces managed Supabase: ~1-5 ms vs ~700 ms per query).
+  # Roles/extensions/tables/RLS/grants are created by alembic (0001/0006/0008); app_user's
+  # password is set once by scripts/migrate_from_supabase.sh. Not published to the host.
+  postgres-pgvector:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-768MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-2560MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-24MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-256MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-100}
+    shm_size: 1g
+    expose:
+      - "5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   # Public anonymous contour. Not published to the host (Docker-internal network only) - reachable
   # from the internet solely via Caddy. Horizontally scalable:
@@ -126,6 +163,7 @@ services:
       - admin-api
 
 volumes:
+  pgdata:
   backups:
   hfcache:
   caddy_data:
