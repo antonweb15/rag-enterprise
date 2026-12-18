@@ -223,7 +223,7 @@ def test_canonical_model_ids() -> None:
     """Verifies that canonical model names are single-sourced and match specifications."""
     assert GROQ_DEFAULT_MODEL == "openai/gpt-oss-120b"
     assert GEMINI_DEFAULT_MODEL == "gemini-3.5-flash"
-    assert OLLAMA_DEFAULT_MODEL == "qwen2.5:3b"
+    assert OLLAMA_DEFAULT_MODEL == "qwen2.5:7b"
 
     groq = GroqLLM(api_key="test-key")
     gemini = GeminiLLM(api_key="test-key")

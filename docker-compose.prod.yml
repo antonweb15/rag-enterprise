@@ -39,6 +39,10 @@ services:
   ollama:
     image: ollama/ollama:latest
     restart: unless-stopped
+    environment:
+      # Keep the model resident in RAM between requests (default 5m causes a slow reload
+      # of the ~4.7GB model on every cold request).
+      OLLAMA_KEEP_ALIVE: "24h"
     expose:
       - "11434"
     volumes:

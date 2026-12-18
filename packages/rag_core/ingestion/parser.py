@@ -331,15 +331,17 @@ class DocumentParser:
         text, pages, chars = extracted
         if pages <= 0 or chars < PDF_TEXT_LAYER_MIN_CHARS_PER_PAGE * pages:
             return None
-        return ParsedDocument(
-            text=text,
-            metadata={
-                "filename": filename,
-                "extension": ".pdf",
-                "parser": "pdf_text_layer",
-                "pdf_pages": pages,
-            },
-        )
+        metadata: dict[str, Any] = {
+            "filename": filename,
+            "extension": ".pdf",
+            "parser": "pdf_text_layer",
+            "pdf_pages": pages,
+        }
+        # Single-page PDFs can be cited by page; multi-page text layers are flattened
+        # (concatenated) by pypdf, so a per-chunk page cannot be attributed reliably.
+        if pages == 1:
+            metadata["page"] = 1
+        return ParsedDocument(text=text, metadata=metadata)
 
     @staticmethod
     def _prepare_pdf(data: bytes) -> tuple[bytes, bool]:

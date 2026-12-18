@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # upstream model name without a code change when a provider deprecates/rotates its catalogue).
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
-    ollama_model: str = "qwen2.5:3b"
+    ollama_model: str = "qwen2.5:7b"
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
     embedding_batch_size: int = 32
     # The ACTIVE embedding version stamped on every newly-ingested chunk. Bumping it is the atomic
@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     # number of dialog turns (K) to retain in condensation context (1 turn = 2 messages)
     max_history_turns: int = 5
     generation_temperature: float = 0.1  # determinism/factuality of RAG; recommended <= 0.3
-    generation_max_tokens: int = 1024  # the LLM answer token limit
+    generation_max_tokens: int = 1536  # the LLM answer token limit
     generation_max_context_tokens: int = 4000  # maximum token budget for retrieved context chunks
 
     # Channels (see core/channels.md)
