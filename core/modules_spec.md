@@ -597,7 +597,7 @@ class Settings(BaseSettings):
     # (not hard-coded) so a provider can be re-pointed when it deprecates/rotates its catalogue.
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
-    ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_model: str = "qwen2.5:3b"
     embedding_model: str = "BAAI/bge-m3"
     embedding_batch_size: int = 32
 

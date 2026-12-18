@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # upstream model name without a code change when a provider deprecates/rotates its catalogue).
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
-    ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_model: str = "qwen2.5:3b"
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
     embedding_batch_size: int = 32
     # The ACTIVE embedding version stamped on every newly-ingested chunk. Bumping it is the atomic

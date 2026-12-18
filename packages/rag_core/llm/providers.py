@@ -3,7 +3,7 @@
 Provides implementations of :class:`BaseLLM`:
 - :class:`GroqLLM` - Groq Cloud API (default model `openai/gpt-oss-120b`, env `GROQ_MODEL`);
 - :class:`GeminiLLM` - Google Gemini Free API (default `gemini-3.5-flash`, env `GEMINI_MODEL`);
-- :class:`OllamaLLM` - Local Ollama server (canonical model `qwen2.5:7b-instruct`);
+- :class:`OllamaLLM` - Local Ollama server (canonical model `qwen2.5:3b`);
 - :class:`MockLLM` - deterministic in-memory provider for unit tests.
 """
 
@@ -25,7 +25,7 @@ from rag_core.llm.retry import LLMNonRetryableError, LLMTransientError
 # OLLAMA_MODEL), so a provider can be re-pointed to a new upstream model without code changes.
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
 GEMINI_DEFAULT_MODEL = "gemini-3.5-flash"
-OLLAMA_DEFAULT_MODEL = "qwen2.5:7b-instruct"
+OLLAMA_DEFAULT_MODEL = "qwen2.5:3b"
 
 
 def _http_post_sync(
@@ -219,7 +219,7 @@ class GeminiLLM(BaseLLM):
 
 
 class OllamaLLM(BaseLLM):
-    """Local Ollama provider (`qwen2.5:7b-instruct`)."""
+    """Local Ollama provider (`qwen2.5:3b`)."""
 
     def __init__(
         self,
