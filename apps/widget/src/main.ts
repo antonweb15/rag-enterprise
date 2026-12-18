@@ -395,8 +395,8 @@ class RagWidgetElement extends HTMLElement {
     if (citations && citations.length > 0) {
       const citEl = document.createElement("div");
       citEl.className = "rag-citations";
-      citEl.textContent = "Источники: " + citations.map((c) => {
-        const loc = c.page != null ? `, стр. ${c.page}` : "";
+      citEl.textContent = "Sources: " + citations.map((c) => {
+        const loc = c.page != null ? `, p. ${c.page}` : "";
         return `[${c.citation_index}] ${c.document_title}${loc}`;
       }).join(", ");
       msgEl.appendChild(citEl);
@@ -550,8 +550,8 @@ class RagWidgetElement extends HTMLElement {
     if (parsedCitations.length > 0 && this.config?.capabilities.supports_citations) {
       const citEl = document.createElement("div");
       citEl.className = "rag-citations";
-      citEl.textContent = "Источники: " + parsedCitations.map((c) => {
-        const loc = c.page != null ? `, стр. ${c.page}` : "";
+      citEl.textContent = "Sources: " + parsedCitations.map((c) => {
+        const loc = c.page != null ? `, p. ${c.page}` : "";
         return `[${c.citation_index}] ${c.document_title}${loc}`;
       }).join(", ");
       botMsgEl.appendChild(citEl);
