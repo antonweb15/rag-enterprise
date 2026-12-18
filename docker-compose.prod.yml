@@ -33,6 +33,17 @@ x-cloud-image: &cloud-image
   restart: unless-stopped
 
 services:
+  # Local LLM (Qwen 2.5 3B Instruct) - the only provider reachable from this VPS region (BY):
+  # Groq and Gemini geo-block Belarus, so Ollama is the fallback that actually works. Placed
+  # FIRST so it is always provisioned before the contours that call it.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    expose:
+      - "11434"
+    volumes:
+      - ollama:/root/.ollama
+
   # One-shot leader: takes a pre-upgrade pg_dump and applies additive-only migrations, then exits.
   # Every long-running service `depends_on` it with `condition: service_completed_successfully`,
   # so exactly ONE alembic run happens per deploy regardless of how many replicas are scaled.
@@ -178,6 +189,7 @@ services:
       - admin-api
 
 volumes:
+  ollama:
   pgdata:
   backups:
   hfcache:
