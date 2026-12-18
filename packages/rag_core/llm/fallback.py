@@ -2,7 +2,7 @@
 
 Provides:
 - :class:`FallbackLLMRunner` - iterates through a priority list of :class:`BaseLLM` providers
-  (e.g. Groq -> Gemini -> Ollama), executing each provider with retry backoff before failing
+  (e.g. Ollama -> Groq -> Gemini), executing each provider with retry backoff before failing
   over to the next one.
 """
 
@@ -39,9 +39,11 @@ class FallbackLLMRunner(BaseLLM):
             providers
             if providers is not None
             else [
+                # Local Ollama first: the only provider reachable from geo-blocked regions
+                # (Groq/Gemini reject BY), so it must not wait for the cloud providers to fail.
+                OllamaLLM(settings=self._settings),
                 GroqLLM(settings=self._settings),
                 GeminiLLM(settings=self._settings),
-                OllamaLLM(settings=self._settings),
             ]
         )
         self._attempts = attempts_per_provider
