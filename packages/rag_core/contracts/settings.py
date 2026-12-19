@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # upstream model name without a code change when a provider deprecates/rotates its catalogue).
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
-    ollama_model: str = "qwen2.5:3b"
+    ollama_model: str = "gemma3:4b"
     # Local 7b on CPU is slow: generous per-call timeout (the default 60s is too short).
     ollama_timeout: float = 300.0
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
