@@ -219,19 +219,19 @@ class GeminiLLM(BaseLLM):
 
 
 class OllamaLLM(BaseLLM):
-    """Local Ollama provider (`qwen2.5:3b`)."""
+    """Local Ollama provider (`qwen2.5:7b`)."""
 
     def __init__(
         self,
         base_url: str | None = None,
         model: str | None = None,
         settings: Settings | None = None,
-        timeout: float = 60.0,
+        timeout: float | None = None,
     ) -> None:
         self._settings = settings or Settings()
         self._base_url = (base_url or self._settings.ollama_base_url).rstrip("/")
         self._model = model or self._settings.ollama_model or OLLAMA_DEFAULT_MODEL
-        self._timeout = timeout
+        self._timeout = timeout if timeout is not None else self._settings.ollama_timeout
 
     @property
     def model_name(self) -> str:

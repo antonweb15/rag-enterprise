@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
     ollama_model: str = "qwen2.5:7b"
+    # Local 7b on CPU is slow: generous per-call timeout (the default 60s is too short).
+    ollama_timeout: float = 300.0
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
     embedding_batch_size: int = 32
     # The ACTIVE embedding version stamped on every newly-ingested chunk. Bumping it is the atomic
@@ -95,7 +97,7 @@ class Settings(BaseSettings):
     # number of dialog turns (K) to retain in condensation context (1 turn = 2 messages)
     max_history_turns: int = 5
     generation_temperature: float = 0.1  # determinism/factuality of RAG; recommended <= 0.3
-    generation_max_tokens: int = 1536  # the LLM answer token limit
+    generation_max_tokens: int = 768  # the LLM answer token limit
     generation_max_context_tokens: int = 4000  # maximum token budget for retrieved context chunks
 
     # Channels (see core/channels.md)
