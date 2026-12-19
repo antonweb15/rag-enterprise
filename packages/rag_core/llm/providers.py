@@ -25,7 +25,7 @@ from rag_core.llm.retry import LLMNonRetryableError, LLMTransientError
 # OLLAMA_MODEL), so a provider can be re-pointed to a new upstream model without code changes.
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
 GEMINI_DEFAULT_MODEL = "gemini-3.5-flash"
-OLLAMA_DEFAULT_MODEL = "gemma3:4b"
+OLLAMA_DEFAULT_MODEL = "qwen2.5:3b"
 
 
 def _http_post_sync(
