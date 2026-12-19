@@ -262,6 +262,7 @@ class OllamaLLM(BaseLLM):
             "options": {
                 "temperature": eff_temp,
                 "num_predict": eff_max_tokens,
+                "num_ctx": self._settings.ollama_num_ctx,
             },
         }
         if response_format == "json_object":

@@ -64,8 +64,10 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash"
     ollama_model: str = "gemma3:4b"
-    # Local 7b on CPU is slow: generous per-call timeout (the default 60s is too short).
+    # Local model on CPU is slow: generous per-call timeout (the default 60s is too short).
     ollama_timeout: float = 300.0
+    # Ollama defaults num_ctx to 4096, shorter than our RAG prompt; raise the window.
+    ollama_num_ctx: int = 8192
     embedding_model: str = DEFAULT_EMBEDDING_MODEL
     embedding_batch_size: int = 32
     # The ACTIVE embedding version stamped on every newly-ingested chunk. Bumping it is the atomic

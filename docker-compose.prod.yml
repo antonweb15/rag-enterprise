@@ -42,9 +42,6 @@ services:
     environment:
       # Keep the model resident in RAM between requests (default 5m causes a slow reload).
       OLLAMA_KEEP_ALIVE: "24h"
-      # gemma3:4b supports 128k tokens but Ollama defaults to 4096, which is shorter than
-      # our RAG prompt (system + up to 4000 context tokens + answer). Raise the window.
-      OLLAMA_NUM_CTX: "8192"
     expose:
       - "11434"
     volumes:
